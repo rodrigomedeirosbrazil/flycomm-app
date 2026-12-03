@@ -101,10 +101,19 @@ class _OpenablePttRecorder extends PttRecorder {
   Future<void> stop() async {}
 }
 
-/// Conta o que o app pede à rede: downloads de áudio e rodadas de catch-up.
+/// Conta o que o app pede à rede: downloads de áudio, rodadas de catch-up e
+/// confirmações de recebimento.
 class _CountingAdapter implements HttpClientAdapter {
   int downloads = 0;
   int catchups = 0;
+  int receipts = 0;
+
+  /// Status que o download e a confirmação devolvem. Fora de 2xx o Dio lança.
+  int downloadStatus = 200;
+  int receiptStatus = 204;
+
+  /// Roda no instante em que a confirmação chega, com o id da mensagem.
+  Future<void> Function(String messageId)? onReceipt;
 
   /// Quanto cada resposta demora. É neste respiro que a segunda chamada
   /// alcança a primeira.
@@ -117,6 +126,14 @@ class _CountingAdapter implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     final isCatchup = options.uri.path.endsWith('/catchup');
+    final isReceipt = options.uri.path.endsWith('/received');
+    if (isReceipt) {
+      receipts++;
+      final segments = options.uri.pathSegments;
+      await onReceipt?.call(segments[segments.length - 2]);
+      return ResponseBody.fromBytes(const [], receiptStatus);
+    }
+
     if (isCatchup) {
       catchups++;
     } else {
@@ -140,7 +157,7 @@ class _CountingAdapter implements HttpClientAdapter {
       );
     }
 
-    return ResponseBody.fromBytes(List<int>.filled(64, 0), 200);
+    return ResponseBody.fromBytes(List<int>.filled(64, 0), downloadStatus);
   }
 
   @override
@@ -430,4 +447,87 @@ void main() {
     await pumpEventQueue();
   });
 
+
+  group('confirmação de recebimento', () {
+    const id = '33333333-3333-3333-3333-333333333333';
+
+    test('confirma depois de guardar o áudio, uma vez por mensagem', () async {
+      // O servidor apaga o blob quando todos confirmam. Confirmar antes de o
+      // arquivo estar no disco e o caminho no histórico seria dar por entregue
+      // o que um download interrompido deixou pela metade.
+      final pathAtReceipt = <String?>[];
+      adapter.onReceipt = (messageId) async {
+        pathAtReceipt.add((await session.history.byId(messageId))?.audioPath);
+      };
+
+      await session.ingest(message(id));
+      await pumpEventQueue();
+
+      expect(adapter.downloads, 1);
+      expect(adapter.receipts, 1);
+      expect(pathAtReceipt, ['${temp.path}/$id.wav'],
+          reason: 'o caminho já estava no histórico quando o POST saiu');
+    });
+
+    test('não confirma quando o download falha', () async {
+      adapter.downloadStatus = 404;
+
+      await session.ingest(message(id));
+      await pumpEventQueue();
+
+      expect(adapter.receipts, 0);
+      expect((await session.history.byId(id))!.state, MessageState.late);
+    });
+
+    test('confirmação que falha não vira problema nem muda estado', () async {
+      adapter.receiptStatus = 500;
+      final problems = <String?>[];
+      final watching = session.playbackProblems.listen(problems.add);
+
+      await session.ingest(message(id));
+      await pumpEventQueue();
+      await watching.cancel();
+
+      expect(adapter.receipts, 1);
+      expect(problems.whereType<String>(), isEmpty,
+          reason: 'só o null de sucesso do download pode aparecer');
+      expect((await session.history.byId(id))!.state, MessageState.received);
+    });
+
+    test('mensagem já guardada que chega de novo é confirmada de novo',
+        () async {
+      // O catch-up reentrega a cada reconexão, e se a primeira confirmação se
+      // perdeu esta é a chance de repará-la. O servidor é idempotente.
+      final m = message(id);
+
+      await session.ingest(m);
+      await pumpEventQueue();
+      await session.ingest(m);
+      await pumpEventQueue();
+
+      expect(adapter.downloads, 1, reason: 'o áudio já estava no disco');
+      expect(adapter.receipts, 2);
+    });
+
+    test('a mensagem do próprio autor não é confirmada', () async {
+      // Ele não é destinatário (§4.4): o eco da própria fala, pelo evento ou
+      // pela resposta do upload, chega a `ingest` com o áudio já no disco.
+      await session.history.recordOutgoing(
+        id: id,
+        roomId: room.id,
+        burstId: 'b-1',
+        index: 0,
+        durationMs: 4992,
+        format: 'wav-pcm16-16k',
+        capturedAt: DateTime.now().toUtc(),
+        audioPath: '${temp.path}/$id.wav',
+      );
+
+      await session.ingest(message(id));
+      await pumpEventQueue();
+
+      expect(adapter.downloads, 0);
+      expect(adapter.receipts, 0);
+    });
+  });
 }

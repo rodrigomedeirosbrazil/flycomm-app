@@ -214,8 +214,16 @@ class RoomSession {
     try {
       final known = await history.byId(message.id);
 
-      // Já conhecida e com áudio no disco: nada a fazer.
-      if (known != null && known.audioPath != null) return;
+      // Já conhecida e com áudio no disco: nada a baixar. Mas a confirmação
+      // pode ter se perdido na primeira vez, e a reentrega do catch-up é a
+      // chance de repará-la — o servidor trata a repetição como idempotente.
+      // Quem falou não é destinatário da própria fala (§4.4 da spec de 03/12).
+      if (known != null && known.audioPath != null) {
+        if (known.direction != MessageDirection.outgoing) {
+          unawaited(_acknowledge(message.id));
+        }
+        return;
+      }
 
       if (known == null) {
         await _ingestFresh(message);
@@ -226,10 +234,25 @@ class RoomSession {
         // reingestão e nada mais tentava. O catch-up reentrega a mesma
         // mensagem a cada reconexão, e é essa reentrega que vira a
         // oportunidade de recuperar o que faltou.
-        await _fetchAudio(message);
+        if (await _fetchAudio(message)) unawaited(_acknowledge(message.id));
       }
     } finally {
       _ingesting.remove(message.id);
+    }
+  }
+
+  /// Tells the server this device has the audio saved. Only called once the
+  /// file is on disk and its path is in the history, never after a download
+  /// alone: the server deletes the blob when everyone has confirmed.
+  ///
+  /// Never throws and never surfaces to the pilot: a lost confirmation only
+  /// means the server keeps the blob until its 30 min ceiling.
+  Future<void> _acknowledge(String id) async {
+    try {
+      await messageApi.acknowledge(id);
+      trace('confirmado ${_tag(id)}');
+    } catch (error) {
+      trace('FALHOU confirmar ${_tag(id)}: $error');
     }
   }
 
@@ -292,6 +315,8 @@ class RoomSession {
     );
 
     if (!await _fetchAudio(message)) return;
+
+    unawaited(_acknowledge(message.id));
 
     if (!tooOld) {
       _queue.enqueue(

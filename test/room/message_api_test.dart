@@ -105,6 +105,29 @@ class _CapturingAdapter implements HttpClientAdapter {
   void close({bool force = false}) {}
 }
 
+/// Guarda o método e o caminho da requisição e responde com [statusCode].
+class _RecordingAdapter implements HttpClientAdapter {
+  _RecordingAdapter(this.statusCode);
+
+  final int statusCode;
+  String? method;
+  String? path;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    method = options.method;
+    path = options.uri.path;
+    return ResponseBody.fromBytes(const [], statusCode);
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
 void main() {
   OutgoingSegment outgoing(String id, String format) => OutgoingSegment(
         id: id,
@@ -176,5 +199,24 @@ void main() {
     final form = adapter.form!;
     expect(Map.fromEntries(form.fields)['format'], 'wav-pcm16-16k');
     expect(form.files.single.value.filename, 'seg-2.wav');
+  });
+
+  test('acknowledge faz POST em /messages/<id>/received', () async {
+    final adapter = _RecordingAdapter(204);
+
+    await apiWith(adapter).acknowledge('abc');
+
+    expect(adapter.method, 'POST');
+    expect(adapter.path, '/messages/abc/received');
+  });
+
+  test('acknowledge lança ApiException quando o servidor recusa', () async {
+    final adapter = _RecordingAdapter(403);
+
+    await expectLater(
+      apiWith(adapter).acknowledge('abc'),
+      throwsA(isA<ApiException>()
+          .having((e) => e.statusCode, 'statusCode', 403)),
+    );
   });
 }

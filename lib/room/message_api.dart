@@ -66,6 +66,13 @@ class MessageApi {
     return RoomMessage.fromJson(response.data!);
   }
 
+  /// Tells the server this device has the message's audio saved locally
+  /// (`POST /messages/{id}/received`, 204). Idempotent on the server, so a
+  /// repeated call is harmless. Throws [ApiException] like the other calls.
+  Future<void> acknowledge(String messageId) async {
+    await api.send<void>('POST', '/messages/$messageId/received');
+  }
+
   /// O endpoint responde `application/octet-stream` com `Accept-Ranges: bytes`
   /// — retomável, para sobreviver a sinal ruim.
   /// Quantas vezes insistir num erro de transporte antes de desistir.
