@@ -217,7 +217,8 @@ void main() {
     temp.deleteSync(recursive: true);
   });
 
-  RoomMessage message(String id) => RoomMessage(
+  RoomMessage message(String id, {String format = 'wav-pcm16-16k'}) =>
+      RoomMessage(
         id: id,
         roomId: room.id,
         burstId: 'b-1',
@@ -226,7 +227,7 @@ void main() {
         authorName: 'Marina',
         durationMs: 5000,
         origin: 'app',
-        format: 'wav-pcm16-16k',
+        format: format,
         sizeBytes: 160044,
         capturedAt: DateTime.now().toUtc(),
         createdAt: DateTime.now().toUtc(),
@@ -303,6 +304,33 @@ void main() {
 
 
 
+
+  test('uma fala AAC recebida é guardada como <id>.aac e toca esse arquivo',
+      () async {
+    final m = message(
+      '22222222-2222-2222-2222-222222222222',
+      format: 'aac-lc-adts-16k',
+    );
+
+    await session.ingest(m);
+    await pumpEventQueue();
+
+    final expected = '${temp.path}/${m.id}.aac';
+    expect(File(expected).existsSync(), isTrue);
+    expect(File('${temp.path}/${m.id}.wav').existsSync(), isFalse);
+    expect(player.played, [expected]);
+    expect((await session.history.byId(m.id))!.audioPath, expected);
+  });
+
+  test('uma fala WAV antiga no disco continua tocando pelo histórico',
+      () async {
+    File('${temp.path}/antiga.wav').writeAsBytesSync([0, 0]);
+
+    final problem = await session.playFromHistory('antiga');
+
+    expect(problem, isNull);
+    expect(player.played, ['${temp.path}/antiga.wav']);
+  });
 
   test('anuncia quem está tocando, e o silêncio depois', () async {
     final announced = <String?>[];

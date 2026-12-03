@@ -239,8 +239,9 @@ class RoomSession {
     trace('baixando $tag');
     try {
       final bytes = await messageApi.download(message.audioUrl);
-      await audioStore.write(message.id, bytes);
-      await history.setAudioPath(message.id, audioStore.pathFor(message.id));
+      final path =
+          await audioStore.write(message.id, bytes, format: message.format);
+      await history.setAudioPath(message.id, path);
       _playbackProblems.add(null);
       trace('guardado $tag');
       return true;
@@ -332,9 +333,10 @@ class RoomSession {
 
   Future<void> _playFromStore(QueuedItem item) async {
     final tag = _tag(item.messageId);
-    trace('fila: vez de $tag, tem audio=${audioStore.has(item.messageId)}');
+    final path = audioStore.find(item.messageId);
+    trace('fila: vez de $tag, tem audio=${path != null}');
 
-    if (!audioStore.has(item.messageId)) {
+    if (path == null) {
       await history.markLate(item.messageId);
       _playbackProblems.add('Uma fala chegou sem áudio e não tocou.');
       return;
@@ -344,7 +346,7 @@ class RoomSession {
       trace('tocando $tag');
       await _whilePlaying(
         item.messageId,
-        () => player.play(audioStore.pathFor(item.messageId)),
+        () => player.play(path),
       );
       trace('terminou $tag');
       await history.markPlayed(item.messageId);
@@ -372,7 +374,8 @@ class RoomSession {
       return 'O microfone está aberto. Solte o PTT para ouvir.';
     }
 
-    if (!audioStore.has(messageId)) {
+    final path = audioStore.find(messageId);
+    if (path == null) {
       return 'O áudio não está no aparelho: ele venceu no servidor antes de '
           'dar tempo de baixar.';
     }
@@ -380,7 +383,7 @@ class RoomSession {
     try {
       await _whilePlaying(
         messageId,
-        () => player.play(audioStore.pathFor(messageId)),
+        () => player.play(path),
       );
       // Ouvida por toque conta como ouvida: a pergunta que a marca responde é
       // "já escutei isto?", não "a fila tocou isto?".
@@ -436,7 +439,11 @@ class RoomSession {
   }
 
   Future<void> _publishSegment(CapturedSegment segment) async {
-    final path = await audioStore.write(segment.id, segment.audioBytes);
+    final path = await audioStore.write(
+      segment.id,
+      segment.audioBytes,
+      format: segment.format,
+    );
 
     await history.recordOutgoing(
       id: segment.id,
