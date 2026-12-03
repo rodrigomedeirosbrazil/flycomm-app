@@ -126,8 +126,27 @@ class PttRecorder {
     await _recorder.ios?.manageAudioSession(false);
   }
 
+  /// Start and stop run one at a time, in the order they were asked for.
+  ///
+  /// Both span several awaits, and the pilot does not wait for them: a quick tap
+  /// releases the PTT while [start] is still opening the encoder, and a second
+  /// press can arrive while [stop] is still flushing the first burst. Overlapped,
+  /// a release during the start is a no-op (the mic stays open with nobody to
+  /// close it) and a start during the flush has its fresh encoder session closed
+  /// by the old burst's `finish`. Queued, each one sees the state the previous
+  /// one left.
+  Future<void> _lifecycle = Future<void>.value();
+
+  Future<void> _serialized(Future<void> Function() operation) {
+    final run = _lifecycle.then((_) => operation());
+    _lifecycle = run.then((_) {}, onError: (Object _) {});
+    return run;
+  }
+
   /// O piloto segurou o PTT.
-  Future<void> start() async {
+  Future<void> start() => _serialized(_start);
+
+  Future<void> _start() async {
     if (_recording) return;
     if (!await _recorder.hasPermission()) {
       throw StateError('sem permissão de microfone');
@@ -142,6 +161,26 @@ class PttRecorder {
 
     await _encoder.start(bitRate: bitRate);
 
+    try {
+      await _openCapture();
+    } catch (_) {
+      // The capture never opened (on iOS, a start from the background is
+      // refused). Left as it is, `_recording` would stay true and every later
+      // press would return at the top of [_start], silent, with the encoder
+      // session still open.
+      _recording = false;
+      _segmenter = null;
+      _burstId = null;
+      try {
+        await _encoder.finish();
+      } catch (_) {
+        // Nothing useful to do: the next `start` replaces the session anyway.
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> _openCapture() async {
     _burstId = _uuid.v4();
     _index = 0;
     _peak = 0;
@@ -227,7 +266,9 @@ class PttRecorder {
   }
 
   /// O piloto soltou o PTT: fecha o último segmento, que é parcial.
-  Future<void> stop() async {
+  Future<void> stop() => _serialized(_stop);
+
+  Future<void> _stop() async {
     if (!_recording) return;
     _recording = false;
 

@@ -23,12 +23,26 @@ class _FakeAudioRecorder implements AudioRecorder {
 
   @override
   Future<Stream<Uint8List>> startStream(RecordConfig config) async {
+    final error = startError;
+    if (error != null) {
+      startError = null;
+      throw error;
+    }
     pcm = StreamController<Uint8List>();
     return pcm.stream;
   }
 
+  var stops = 0;
+
+  /// Makes the next `startStream` fail, as iOS does when asked to start
+  /// recording from the background.
+  Object? startError;
+
   @override
-  Future<String?> stop() async => null;
+  Future<String?> stop() async {
+    stops++;
+    return null;
+  }
 
   @override
   Future<void> dispose() async {}
@@ -55,9 +69,15 @@ class _FakeEncoder implements AacEncoder {
 
   void releaseHeld() => _hold.complete();
 
+  /// When set, `start` waits for it: the pilot's release arrives while the
+  /// encoder is still opening.
+  Completer<void>? holdStart;
+  var finishCalls = 0;
+
   @override
   Future<void> start({required int bitRate}) async {
     startedWith.add(bitRate);
+    await holdStart?.future;
     _counter = 0;
     _carried = 0;
   }
@@ -77,7 +97,10 @@ class _FakeEncoder implements AacEncoder {
   }
 
   @override
-  Future<List<Uint8List>> finish() async => finishFrames;
+  Future<List<Uint8List>> finish() async {
+    finishCalls++;
+    return finishFrames;
+  }
 }
 
 void main() {
@@ -225,5 +248,90 @@ void main() {
     expect(segments, hasLength(2));
     expect(segments[0].burstId, isNot(segments[1].burstId));
     expect(segments.map((s) => s.index), [0, 0]);
+  });
+
+  test('soltar o PTT enquanto o encoder ainda abre fecha a captura', () async {
+    encoder.holdStart = Completer<void>();
+
+    final starting = recorder.start();
+    await pumpEventQueue();
+    final stopping = recorder.stop();
+    await pumpEventQueue();
+
+    encoder.holdStart!.complete();
+    await starting;
+    await stopping;
+    await pumpEventQueue();
+
+    expect(recorder.isRecording, isFalse, reason: 'the release must not be lost');
+    expect(microphone.stops, 1);
+    expect(encoder.finishCalls, 1);
+  });
+
+  test('apertar de novo enquanto o stop descarrega não mistura as falas',
+      () async {
+    final errors = <Object>[];
+    recorder.segments.listen((_) {}, onError: errors.add);
+
+    encoder.holdCall = 4; // the last chunk of the first speech
+    await recorder.start();
+    for (var i = 0; i < 5; i++) {
+      microphone.pcm.add(chunk());
+    }
+    await pumpEventQueue();
+
+    final stopping = recorder.stop();
+    final starting = recorder.start(); // the pilot presses again right away
+    await pumpEventQueue();
+
+    expect(
+      encoder.startedWith,
+      hasLength(1),
+      reason: 'the second speech waits for the first to be flushed',
+    );
+
+    encoder.releaseHeld();
+    await stopping;
+    await starting;
+
+    await speak(3);
+    await recorder.stop();
+    await pumpEventQueue();
+
+    expect(errors, isEmpty);
+    expect(segments, hasLength(2));
+    expect(segments[0].burstId, isNot(segments[1].burstId));
+
+    final first = BytesBuilder();
+    for (final n in [0, 1, 2, 3, 4, 255]) {
+      first.add(adtsFrame(Uint8List.fromList([n])));
+    }
+    expect(segments[0].audioBytes, first.takeBytes());
+
+    final second = BytesBuilder();
+    for (final n in [0, 1, 2, 255]) {
+      second.add(adtsFrame(Uint8List.fromList([n])));
+    }
+    expect(segments[1].audioBytes, second.takeBytes());
+  });
+
+  test('captura que não abre não deixa o gravador preso em "gravando"',
+      () async {
+    microphone.startError = StateError('background start refused');
+
+    await expectLater(recorder.start(), throwsStateError);
+
+    expect(recorder.isRecording, isFalse);
+    expect(encoder.finishCalls, 1, reason: 'the encoder session is closed');
+
+    // The next press opens a capture normally.
+    await recorder.start();
+    expect(recorder.isRecording, isTrue);
+    await speak(3);
+    await recorder.stop();
+    await pumpEventQueue();
+
+    expect(segments, hasLength(1));
+    expect(encoder.startedWith, [24000, 24000]);
   });
 }
