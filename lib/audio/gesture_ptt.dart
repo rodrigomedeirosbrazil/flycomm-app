@@ -30,9 +30,9 @@ class GesturePtt {
   /// porque o iOS trocou de rota, porque outro app roubou o Now Playing.
   ///
   /// Sem ela o microfone fica aberto e o piloto não tem como saber. Vem do
-  /// `segmentMax` do `GET /config` e não de constante daqui: orçamento é do
-  /// servidor. Sendo o mesmo teto do segmentador, a fala sai como um segmento
-  /// só.
+  /// `gesture_talk_max_ms` do `GET /config` e não de constante daqui: orçamento
+  /// é do servidor. Não é o `segment_max_ms`: a fala pelo gesto dura até o
+  /// segundo toque, e o segmentador a corta em pedaços para subir.
   final Duration ceiling;
 
   final _changes = StreamController<bool>.broadcast();
