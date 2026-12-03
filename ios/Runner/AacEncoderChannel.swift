@@ -54,6 +54,12 @@ final class AacEncoderChannel: NSObject {
     }
   }
 
+  /// Runs a block on the converter queue and waits. The tests drive the
+  /// encoder through this instead of the method channel.
+  func onQueue<T>(_ block: () throws -> T) rethrows -> T {
+    try queue.sync(execute: block)
+  }
+
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     // Read the arguments here, run the converter on our queue.
     switch call.method {
@@ -101,7 +107,7 @@ final class AacEncoderChannel: NSObject {
     }
   }
 
-  private func startSession(bitRate: Int, sampleRate: Int) throws {
+  func startSession(bitRate: Int, sampleRate: Int) throws {
     // A session left open (the previous burst never reached `finish`) is closed
     // by replacing it.
     session = nil
@@ -147,13 +153,13 @@ final class AacEncoderChannel: NSObject {
     session = Session(converter: converter, inputFormat: inputFormat, outputFormat: outputFormat)
   }
 
-  private func encode(_ pcm: Data) throws -> [Data] {
+  func encode(_ pcm: Data) throws -> [Data] {
     guard session != nil else { throw AacError.state("encode before start") }
     pending.append(pcm)
     return try convert(finishing: false)
   }
 
-  private func finish() throws -> [Data] {
+  func finish() throws -> [Data] {
     guard session != nil else { return [] }
     defer {
       session = nil
@@ -176,7 +182,9 @@ final class AacEncoderChannel: NSObject {
     var units: [Data] = []
 
     for _ in 0..<AacEncoderChannel.maxConvertCalls {
-      if !finishing && pending.count < frameBytes { break }
+      // Not enough pending for another frame is the normal way out, even when
+      // the last `convert` filled the output buffer exactly.
+      if !finishing && pending.count < frameBytes { return units }
 
       let output = AVAudioCompressedBuffer(
         format: session.outputFormat,
