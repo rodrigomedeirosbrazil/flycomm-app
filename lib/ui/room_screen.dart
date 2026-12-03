@@ -17,7 +17,6 @@ import '../room/reverb_client.dart';
 import '../room/room_session.dart';
 import '../env.dart';
 import 'app_scope.dart';
-import 'frequency.dart';
 import 'message_tile.dart';
 import 'ptt_button.dart';
 import 'roster_sheet.dart';
@@ -96,6 +95,7 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
       uploader: scope.uploader,
       recorder: PttRecorder(
         segmentMax: scope.budgets.segmentMax,
+        bitRate: scope.budgets.audioBitRate,
         serverNow: scope.clock.now,
       ),
       player: SegmentPlayer(),
@@ -149,8 +149,10 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
     final gesture = GesturePtt(
       start: session.pressPtt,
       stop: session.releasePtt,
-      // Do servidor, não daqui: é o mesmo teto que corta o segmento.
-      ceiling: scope.budgets.segmentMax,
+      // Do servidor, não daqui. É o teto da fala aberta pelo gesto (§5.4 da
+      // spec de 03/12), não o do segmento: a fala pelo fone dura até o segundo
+      // toque, e o segmento só a corta em pedaços para subir.
+      ceiling: scope.budgets.gestureTalkMax,
     );
     gesture.changes.listen((open) {
       if (mounted) setState(() => _gestureOpen = open);
@@ -228,68 +230,6 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _editFrequency() async {
-    final session = _session!;
-    final scope = AppScope.of(context);
-    final controller = TextEditingController(
-      text: session.current.frequencyHz == null
-          ? ''
-          : (session.current.frequencyHz! / 1000000).toStringAsFixed(3),
-    );
-
-    final value = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Frequência combinada'),
-        content: TextField(
-          controller: controller,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          inputFormatters: [FrequencyInput()],
-          decoration: const InputDecoration(
-            suffixText: 'MHz',
-            hintText: '145,550',
-            helperText: '145,550 ou 145550. Faixas: 136–174 e 400–470 MHz.\n'
-                'Vazio limpa. Quem sintoniza o rádio é você.',
-            helperMaxLines: 2,
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, controller.text.trim()),
-            child: const Text('Salvar'),
-          ),
-        ],
-      ),
-    );
-
-    if (value == null || !mounted) return;
-
-    // Aceita 145,550 / 145.550 / 145550, porque o piloto está com pressa.
-    final hz = value.isEmpty ? null : scope.config.frequencyHzFromInput(value);
-
-    if (value.isNotEmpty && hz == null) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text(
-          'Não consegui ler isso como uma frequência das faixas do rádio '
-          '(136–174 e 400–470 MHz). Tente 145,550 ou 145550.',
-        ),
-      ));
-      return;
-    }
-
-    await scope.rooms.update(
-      session.current.id,
-      frequencyHz: hz,
-      clearFrequency: hz == null,
-    );
-    // Não há setState aqui de propósito: a mudança volta por room.updated, e
-    // é assim que ela chega em todo mundo sem recarregar.
-  }
-
   Future<void> _renameRoom() async {
     final session = _session!;
     final scope = AppScope.of(context);
@@ -324,7 +264,7 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
     if (confirmed != true || name.isEmpty) return;
 
     // Sem setState: a mudança volta por room.updated e chega em todo mundo sem
-    // recarregar, do mesmo jeito que a frequência já faz.
+    // recarregar.
     await scope.rooms.update(session.current.id, name: name);
   }
 
@@ -452,11 +392,6 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
       appBar: AppBar(
         title: Text(session.current.name),
         actions: [
-          TextButton.icon(
-            onPressed: _editFrequency,
-            icon: const Icon(Icons.radio),
-            label: Text(formatFrequency(session.current.frequencyHz)),
-          ),
           PopupMenuButton<String>(
             onSelected: (value) => switch (value) {
               'rename' => _renameRoom(),

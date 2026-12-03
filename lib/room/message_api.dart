@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 
+import '../audio/audio_format.dart';
 import 'api_client.dart';
 import 'models.dart';
 
@@ -14,7 +15,8 @@ class OutgoingSegment {
     required this.index,
     required this.durationMs,
     required this.capturedAt,
-    required this.wavBytes,
+    required this.audioBytes,
+    required this.format,
   });
 
   /// uuid gerado pelo APP. É o que torna o upload idempotente: a retentativa
@@ -27,22 +29,16 @@ class OutgoingSegment {
   final int index;
   final int durationMs;
   final DateTime capturedAt;
-  final Uint8List wavBytes;
+  final Uint8List audioBytes;
+
+  /// The `format` string the server stores and hands back; see [AudioFormat].
+  final String format;
 }
 
 class MessageApi {
   MessageApi({required this.api});
 
   final ApiClient api;
-
-  /// O valor de `format` que a spec manda enviar na Fase 2.
-  ///
-  /// O servidor grava e devolve `wav/pcm16/16000` na sua própria rajada de
-  /// demonstração — divergência registrada na seção 0.1 deste plano, a ser
-  /// resolvida com um commit no repo `flycomm`. O app NÃO condiciona
-  /// reprodução a este valor: ele decodifica WAV sempre, então as duas
-  /// grafias tocam.
-  static const format = 'wav-pcm16-16k';
 
   /// 201 quando a mensagem é nova, 200 quando o id já existia — e nesse caso
   /// o servidor devolve a mensagem gravada sem republicar o evento.
@@ -53,11 +49,11 @@ class MessageApi {
       'index': segment.index,
       'duration_ms': segment.durationMs,
       'origin': 'app',
-      'format': format,
+      'format': segment.format,
       'captured_at': segment.capturedAt.toUtc().toIso8601String(),
       'audio': MultipartFile.fromBytes(
-        segment.wavBytes,
-        filename: '${segment.id}.wav',
+        segment.audioBytes,
+        filename: '${segment.id}.${AudioFormat.extensionFor(segment.format)}',
       ),
     });
 
@@ -68,6 +64,13 @@ class MessageApi {
     );
 
     return RoomMessage.fromJson(response.data!);
+  }
+
+  /// Tells the server this device has the message's audio saved locally
+  /// (`POST /messages/{id}/received`, 204). Idempotent on the server, so a
+  /// repeated call is harmless. Throws [ApiException] like the other calls.
+  Future<void> acknowledge(String messageId) async {
+    await api.send<void>('POST', '/messages/$messageId/received');
   }
 
   /// O endpoint responde `application/octet-stream` com `Accept-Ranges: bytes`

@@ -16,6 +16,10 @@ import 'models.dart';
 import 'reverb_client.dart';
 import 'server_clock.dart';
 
+/// Loop guard for the paged catch-up, not a budget: 20 pages of 200 messages
+/// cover far more than 30 minutes of speech.
+const catchupMaxPages = 20;
+
 /// Uma sessão de sala aberta: o WebSocket, a fila, o gravador e o histórico
 /// amarrados. Uma instância por sala aberta; `dispose` ao sair.
 class RoomSession {
@@ -137,7 +141,7 @@ class RoomSession {
 
   Future<void> open() async {
     // Cada (re)assinatura roda o catch-up de novo. É isto que cobre o caso para
-    // o qual a janela de 60 s foi desenhada: o WebSocket cai e volta oito
+    // o qual a janela do catch-up existe: o WebSocket cai e volta oito
     // segundos depois, e o que passou nesse intervalo precisa entrar.
     _subscriptions.add(reverb.connectionState.listen((state) {
       if (state == ReverbConnection.connected) syncCatchup();
@@ -169,14 +173,34 @@ class RoomSession {
         _syncCatchup().whenComplete(() => _catchingUp = null);
   }
 
+  /// Asks for pages until the server runs out, advancing `since` to the
+  /// `created_at` of the last message of each page (spec 4.5). With a 30 min
+  /// window a single page (`catchup.max_messages`) can fall short.
+  ///
+  /// Stops when a page comes back empty, when it does not move `since`
+  /// forward (a server that keeps answering the same page), or at
+  /// [catchupMaxPages].
   Future<void> _syncCatchup() async {
-    final since = await history.lastSeenAt(room.id);
-    final result = await catchup.fetch(room.id, since: since);
+    final firstSince = await history.lastSeenAt(room.id);
+    var since = firstSince;
 
-    if (result.hasGapSince(since)) _gaps.add(result.windowStart);
+    for (var page = 0; page < catchupMaxPages; page++) {
+      final result = await catchup.fetch(room.id, since: since);
 
-    for (final message in result.messages) {
-      await ingest(message);
+      // The gap is a property of the whole round, not of each page.
+      if (page == 0 && result.hasGapSince(firstSince)) {
+        _gaps.add(result.windowStart);
+      }
+
+      for (final message in result.messages) {
+        await ingest(message);
+      }
+
+      if (result.messages.isEmpty) return;
+
+      final next = result.messages.last.createdAt;
+      if (since != null && !next.isAfter(since)) return;
+      since = next;
     }
   }
 
@@ -214,8 +238,16 @@ class RoomSession {
     try {
       final known = await history.byId(message.id);
 
-      // Já conhecida e com áudio no disco: nada a fazer.
-      if (known != null && known.audioPath != null) return;
+      // Já conhecida e com áudio no disco: nada a baixar. Mas a confirmação
+      // pode ter se perdido na primeira vez, e a reentrega do catch-up é a
+      // chance de repará-la — o servidor trata a repetição como idempotente.
+      // Quem falou não é destinatário da própria fala (§4.4 da spec de 03/12).
+      if (known != null && known.audioPath != null) {
+        if (known.direction != MessageDirection.outgoing) {
+          unawaited(_acknowledge(message.id));
+        }
+        return;
+      }
 
       if (known == null) {
         await _ingestFresh(message);
@@ -226,10 +258,25 @@ class RoomSession {
         // reingestão e nada mais tentava. O catch-up reentrega a mesma
         // mensagem a cada reconexão, e é essa reentrega que vira a
         // oportunidade de recuperar o que faltou.
-        await _fetchAudio(message);
+        if (await _fetchAudio(message)) unawaited(_acknowledge(message.id));
       }
     } finally {
       _ingesting.remove(message.id);
+    }
+  }
+
+  /// Tells the server this device has the audio saved. Only called once the
+  /// file is on disk and its path is in the history, never after a download
+  /// alone: the server deletes the blob when everyone has confirmed.
+  ///
+  /// Never throws and never surfaces to the pilot: a lost confirmation only
+  /// means the server keeps the blob until its 30 min ceiling.
+  Future<void> _acknowledge(String id) async {
+    try {
+      await messageApi.acknowledge(id);
+      trace('confirmado ${_tag(id)}');
+    } catch (error) {
+      trace('FALHOU confirmar ${_tag(id)}: $error');
     }
   }
 
@@ -239,8 +286,9 @@ class RoomSession {
     trace('baixando $tag');
     try {
       final bytes = await messageApi.download(message.audioUrl);
-      await audioStore.write(message.id, bytes);
-      await history.setAudioPath(message.id, audioStore.pathFor(message.id));
+      final path =
+          await audioStore.write(message.id, bytes, format: message.format);
+      await history.setAudioPath(message.id, path);
       _playbackProblems.add(null);
       trace('guardado $tag');
       return true;
@@ -292,6 +340,8 @@ class RoomSession {
 
     if (!await _fetchAudio(message)) return;
 
+    unawaited(_acknowledge(message.id));
+
     if (!tooOld) {
       _queue.enqueue(
         QueuedItem(messageId: message.id, spokenAt: spokenAt),
@@ -332,9 +382,10 @@ class RoomSession {
 
   Future<void> _playFromStore(QueuedItem item) async {
     final tag = _tag(item.messageId);
-    trace('fila: vez de $tag, tem audio=${audioStore.has(item.messageId)}');
+    final path = audioStore.find(item.messageId);
+    trace('fila: vez de $tag, tem audio=${path != null}');
 
-    if (!audioStore.has(item.messageId)) {
+    if (path == null) {
       await history.markLate(item.messageId);
       _playbackProblems.add('Uma fala chegou sem áudio e não tocou.');
       return;
@@ -344,7 +395,7 @@ class RoomSession {
       trace('tocando $tag');
       await _whilePlaying(
         item.messageId,
-        () => player.play(audioStore.pathFor(item.messageId)),
+        () => player.play(path),
       );
       trace('terminou $tag');
       await history.markPlayed(item.messageId);
@@ -372,7 +423,8 @@ class RoomSession {
       return 'O microfone está aberto. Solte o PTT para ouvir.';
     }
 
-    if (!audioStore.has(messageId)) {
+    final path = audioStore.find(messageId);
+    if (path == null) {
       return 'O áudio não está no aparelho: ele venceu no servidor antes de '
           'dar tempo de baixar.';
     }
@@ -380,7 +432,7 @@ class RoomSession {
     try {
       await _whilePlaying(
         messageId,
-        () => player.play(audioStore.pathFor(messageId)),
+        () => player.play(path),
       );
       // Ouvida por toque conta como ouvida: a pergunta que a marca responde é
       // "já escutei isto?", não "a fila tocou isto?".
@@ -436,7 +488,11 @@ class RoomSession {
   }
 
   Future<void> _publishSegment(CapturedSegment segment) async {
-    final path = await audioStore.write(segment.id, segment.wavBytes);
+    final path = await audioStore.write(
+      segment.id,
+      segment.audioBytes,
+      format: segment.format,
+    );
 
     await history.recordOutgoing(
       id: segment.id,
@@ -444,7 +500,7 @@ class RoomSession {
       burstId: segment.burstId,
       index: segment.index,
       durationMs: segment.durationMs,
-      format: MessageApi.format,
+      format: segment.format,
       capturedAt: segment.capturedAt,
       audioPath: path,
     );
@@ -456,7 +512,8 @@ class RoomSession {
       index: segment.index,
       durationMs: segment.durationMs,
       capturedAt: segment.capturedAt,
-      wavBytes: segment.wavBytes,
+      audioBytes: segment.audioBytes,
+      format: segment.format,
     ));
   }
 

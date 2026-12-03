@@ -10,6 +10,8 @@ class Budgets {
     required this.segmentMax,
     required this.catchupWindow,
     required this.blobTtl,
+    required this.gestureTalkMax,
+    required this.audioBitRate,
   });
 
   final Duration playbackDeadline;
@@ -24,6 +26,15 @@ class Budgets {
   final Duration catchupWindow;
   final Duration blobTtl;
 
+  /// Teto de uma fala aberta pelo gesto do fone (§5.4 da spec de 03/12). É a
+  /// rede de proteção para o segundo toque que não chega, e não tem relação
+  /// com `segmentMax`, que só corta a fala em pedaços para subir.
+  final Duration gestureTalkMax;
+
+  /// Taxa de bits do AAC-LC, em bits por segundo. O lado nativo arredonda para
+  /// o valor mais próximo que o encoder da plataforma aceita.
+  final int audioBitRate;
+
   factory Budgets.fromJson(Map<String, dynamic> json) => Budgets(
         playbackDeadline: Duration(milliseconds: json['playback_deadline_ms'] as int),
         radioRelayDeadline: Duration(milliseconds: json['radio_relay_deadline_ms'] as int),
@@ -31,6 +42,8 @@ class Budgets {
         segmentMax: Duration(milliseconds: json['segment_max_ms'] as int),
         catchupWindow: Duration(milliseconds: json['catchup_window_ms'] as int),
         blobTtl: Duration(milliseconds: json['blob_ttl_ms'] as int),
+        gestureTalkMax: Duration(milliseconds: json['gesture_talk_max_ms'] as int),
+        audioBitRate: json['audio_bitrate_bps'] as int,
       );
 }
 
@@ -58,35 +71,6 @@ class ServerConfig {
   final Budgets budgets;
   final List<FrequencyBand> frequencyBands;
   final DateTime serverTime;
-
-  /// Frequência é inteiro em Hz, nunca float: comparar 145.55 MHz em ponto
-  /// flutuante é convidar erro de arredondamento numa checagem de faixa.
-  bool isFrequencyValid(int hz) =>
-      frequencyBands.any((band) => band.contains(hz));
-
-  /// Lê a frequência do jeito que o piloto digitou.
-  ///
-  /// Aceita `145,550`, `145.550`, `145550` (kHz) e `145550000` (Hz), além de
-  /// `146` — porque o piloto está com pressa, às vezes de luva, e o teclado
-  /// decimal do iOS em pt-BR oferece vírgula enquanto `double.parse` quer
-  /// ponto.
-  ///
-  /// Não é adivinhação: as faixas do rádio são estreitas (136–174 e
-  /// 400–470 MHz), então das três leituras possíveis no máximo uma cai dentro
-  /// de alguma. Tentamos MHz, kHz e Hz nessa ordem e ficamos com a primeira
-  /// válida. Devolve null quando o texto não é número ou quando nenhuma
-  /// leitura cai numa faixa.
-  int? frequencyHzFromInput(String raw) {
-    final number = double.tryParse(raw.trim().replaceAll(',', '.'));
-    if (number == null) return null;
-
-    for (final multiplier in const [1000000, 1000, 1]) {
-      final hz = (number * multiplier).round();
-      if (isFrequencyValid(hz)) return hz;
-    }
-
-    return null;
-  }
 
   factory ServerConfig.fromJson(Map<String, dynamic> json) => ServerConfig(
         budgets: Budgets.fromJson(json['budgets'] as Map<String, dynamic>),

@@ -1,7 +1,9 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flycomm/audio/audio_format.dart';
 import 'package:flycomm/room/api_client.dart';
 import 'package:flycomm/room/message_api.dart';
 
@@ -66,7 +68,78 @@ class _RefusingAdapter implements HttpClientAdapter {
   void close({bool force = false}) {}
 }
 
+/// Guarda o formulário que o app mandou e aceita a mensagem.
+class _CapturingAdapter implements HttpClientAdapter {
+  FormData? form;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    form = options.data as FormData;
+
+    return ResponseBody.fromString(
+      jsonEncode({
+        'id': 'abc',
+        'room_id': 1,
+        'burst_id': 'burst',
+        'index': 0,
+        'duration_ms': 4992,
+        'origin': 'app',
+        'format': 'aac-lc-adts-16k',
+        'size_bytes': 3,
+        'created_at': '2026-12-03T12:00:00Z',
+        'expires_at': '2026-12-03T12:30:00Z',
+        'audio_url': 'http://servidor/messages/abc/audio',
+      }),
+      201,
+      headers: {
+        Headers.contentTypeHeader: [Headers.jsonContentType],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
+/// Guarda o método e o caminho da requisição e responde com [statusCode].
+class _RecordingAdapter implements HttpClientAdapter {
+  _RecordingAdapter(this.statusCode);
+
+  final int statusCode;
+  String? method;
+  String? path;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    method = options.method;
+    path = options.uri.path;
+    return ResponseBody.fromBytes(const [], statusCode);
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
 void main() {
+  OutgoingSegment outgoing(String id, String format) => OutgoingSegment(
+        id: id,
+        roomId: 1,
+        burstId: 'burst',
+        index: 0,
+        durationMs: 4992,
+        capturedAt: DateTime.utc(2026, 12, 3, 12),
+        audioBytes: Uint8List.fromList([1, 2, 3]),
+        format: format,
+      );
+
   MessageApi apiWith(HttpClientAdapter adapter) {
     final dio = Dio(BaseOptions(baseUrl: 'http://servidor'))
       ..httpClientAdapter = adapter;
@@ -106,5 +179,44 @@ void main() {
           .having((e) => e.statusCode, 'statusCode', 404)),
     );
     expect(adapter.calls, 1);
+  });
+
+  test('um segmento AAC sobe como aac-lc-adts-16k e <id>.aac', () async {
+    final adapter = _CapturingAdapter();
+
+    await apiWith(adapter).publish(outgoing('seg-1', AudioFormat.aac));
+
+    final form = adapter.form!;
+    expect(Map.fromEntries(form.fields)['format'], 'aac-lc-adts-16k');
+    expect(form.files.single.value.filename, 'seg-1.aac');
+  });
+
+  test('um segmento WAV sobe como wav-pcm16-16k e <id>.wav', () async {
+    final adapter = _CapturingAdapter();
+
+    await apiWith(adapter).publish(outgoing('seg-2', AudioFormat.wav));
+
+    final form = adapter.form!;
+    expect(Map.fromEntries(form.fields)['format'], 'wav-pcm16-16k');
+    expect(form.files.single.value.filename, 'seg-2.wav');
+  });
+
+  test('acknowledge faz POST em /messages/<id>/received', () async {
+    final adapter = _RecordingAdapter(204);
+
+    await apiWith(adapter).acknowledge('abc');
+
+    expect(adapter.method, 'POST');
+    expect(adapter.path, '/messages/abc/received');
+  });
+
+  test('acknowledge lança ApiException quando o servidor recusa', () async {
+    final adapter = _RecordingAdapter(403);
+
+    await expectLater(
+      apiWith(adapter).acknowledge('abc'),
+      throwsA(isA<ApiException>()
+          .having((e) => e.statusCode, 'statusCode', 403)),
+    );
   });
 }

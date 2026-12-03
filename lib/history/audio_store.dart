@@ -3,8 +3,15 @@ import 'dart:typed_data';
 
 import 'package:path_provider/path_provider.dart';
 
+import '../audio/audio_format.dart';
+
 /// Os arquivos de áudio do histórico, no dispositivo. Permanentes: o servidor
-/// apaga o blob depois de `blob_ttl_ms`, e o que fica é isto.
+/// apaga o blob quando todos confirmaram ou em `blob_ttl_ms`, e o que fica é
+/// isto.
+///
+/// O arquivo leva a extensão do formato da fala. O histórico gravado antes da
+/// troca para AAC está em `.wav` e continua tocando para sempre, por isso
+/// [find] procura as duas.
 class AudioStore {
   AudioStore(this._root);
 
@@ -17,16 +24,29 @@ class AudioStore {
     return AudioStore(dir);
   }
 
-  String pathFor(String messageId) => '${_root.path}/$messageId.wav';
+  /// Where a message of [format] is stored.
+  String pathFor(String messageId, String format) =>
+      '${_root.path}/$messageId.${AudioFormat.extensionFor(format)}';
 
-  bool has(String messageId) => File(pathFor(messageId)).existsSync();
+  /// The stored file of [messageId]: the `.aac` if there is one, else the
+  /// legacy `.wav`, else `null`.
+  String? find(String messageId) {
+    for (final format in [AudioFormat.aac, AudioFormat.wav]) {
+      final path = pathFor(messageId, format);
+      if (File(path).existsSync()) return path;
+    }
+    return null;
+  }
 
-  Future<String> write(String messageId, Uint8List bytes) async {
-    final file = File(pathFor(messageId));
+  bool has(String messageId) => find(messageId) != null;
+
+  Future<String> write(
+    String messageId,
+    Uint8List bytes, {
+    required String format,
+  }) async {
+    final file = File(pathFor(messageId, format));
     await file.writeAsBytes(bytes, flush: true);
     return file.path;
   }
-
-  Future<Uint8List> read(String messageId) =>
-      File(pathFor(messageId)).readAsBytes();
 }
