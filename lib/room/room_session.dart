@@ -16,6 +16,10 @@ import 'models.dart';
 import 'reverb_client.dart';
 import 'server_clock.dart';
 
+/// Loop guard for the paged catch-up, not a budget: 20 pages of 200 messages
+/// cover far more than 30 minutes of speech.
+const catchupMaxPages = 20;
+
 /// Uma sessão de sala aberta: o WebSocket, a fila, o gravador e o histórico
 /// amarrados. Uma instância por sala aberta; `dispose` ao sair.
 class RoomSession {
@@ -137,7 +141,7 @@ class RoomSession {
 
   Future<void> open() async {
     // Cada (re)assinatura roda o catch-up de novo. É isto que cobre o caso para
-    // o qual a janela de 60 s foi desenhada: o WebSocket cai e volta oito
+    // o qual a janela do catch-up existe: o WebSocket cai e volta oito
     // segundos depois, e o que passou nesse intervalo precisa entrar.
     _subscriptions.add(reverb.connectionState.listen((state) {
       if (state == ReverbConnection.connected) syncCatchup();
@@ -169,14 +173,34 @@ class RoomSession {
         _syncCatchup().whenComplete(() => _catchingUp = null);
   }
 
+  /// Asks for pages until the server runs out, advancing `since` to the
+  /// `created_at` of the last message of each page (spec 4.5). With a 30 min
+  /// window a single page (`catchup.max_messages`) can fall short.
+  ///
+  /// Stops when a page comes back empty, when it does not move `since`
+  /// forward (a server that keeps answering the same page), or at
+  /// [catchupMaxPages].
   Future<void> _syncCatchup() async {
-    final since = await history.lastSeenAt(room.id);
-    final result = await catchup.fetch(room.id, since: since);
+    final firstSince = await history.lastSeenAt(room.id);
+    var since = firstSince;
 
-    if (result.hasGapSince(since)) _gaps.add(result.windowStart);
+    for (var page = 0; page < catchupMaxPages; page++) {
+      final result = await catchup.fetch(room.id, since: since);
 
-    for (final message in result.messages) {
-      await ingest(message);
+      // The gap is a property of the whole round, not of each page.
+      if (page == 0 && result.hasGapSince(firstSince)) {
+        _gaps.add(result.windowStart);
+      }
+
+      for (final message in result.messages) {
+        await ingest(message);
+      }
+
+      if (result.messages.isEmpty) return;
+
+      final next = result.messages.last.createdAt;
+      if (since != null && !next.isAfter(since)) return;
+      since = next;
     }
   }
 

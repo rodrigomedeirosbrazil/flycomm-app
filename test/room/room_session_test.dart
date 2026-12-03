@@ -101,6 +101,22 @@ class _OpenablePttRecorder extends PttRecorder {
   Future<void> stop() async {}
 }
 
+Map<String, dynamic> _messageJson(RoomMessage m) => {
+      'id': m.id,
+      'room_id': m.roomId,
+      'burst_id': m.burstId,
+      'index': m.index,
+      'user': {'id': m.authorId, 'display_name': m.authorName},
+      'duration_ms': m.durationMs,
+      'origin': m.origin,
+      'format': m.format,
+      'size_bytes': m.sizeBytes,
+      'captured_at': m.capturedAt?.toIso8601String(),
+      'created_at': m.createdAt.toIso8601String(),
+      'expires_at': m.expiresAt.toIso8601String(),
+      'audio_url': m.audioUrl,
+    };
+
 /// Conta o que o app pede à rede: downloads de áudio, rodadas de catch-up e
 /// confirmações de recebimento.
 class _CountingAdapter implements HttpClientAdapter {
@@ -114,6 +130,16 @@ class _CountingAdapter implements HttpClientAdapter {
 
   /// Roda no instante em que a confirmação chega, com o id da mensagem.
   Future<void> Function(String messageId)? onReceipt;
+
+  /// O que cada rodada do catch-up devolve: recebe o número da chamada
+  /// (começando em 0) e devolve as mensagens da página. Sem isto, vazio.
+  List<RoomMessage> Function(int call)? catchupPage;
+
+  /// `window_start` das respostas do catch-up. Sem isto, o instante atual.
+  DateTime? catchupWindowStart;
+
+  /// O `since` de cada chamada ao catch-up, na ordem; null quando não foi.
+  final catchupSinces = <DateTime?>[];
 
   /// Quanto cada resposta demora. É neste respiro que a segunda chamada
   /// alcança a primeira.
@@ -134,8 +160,11 @@ class _CountingAdapter implements HttpClientAdapter {
       return ResponseBody.fromBytes(const [], receiptStatus);
     }
 
+    final call = catchups;
     if (isCatchup) {
       catchups++;
+      final since = options.uri.queryParameters['since'];
+      catchupSinces.add(since == null ? null : DateTime.parse(since).toUtc());
     } else {
       downloads++;
     }
@@ -144,11 +173,12 @@ class _CountingAdapter implements HttpClientAdapter {
 
     if (isCatchup) {
       final now = DateTime.now().toUtc().toIso8601String();
+      final page = catchupPage?.call(call) ?? const <RoomMessage>[];
       return ResponseBody.fromString(
         jsonEncode({
           'server_time': now,
-          'window_start': now,
-          'messages': <dynamic>[],
+          'window_start': (catchupWindowStart?.toIso8601String()) ?? now,
+          'messages': page.map(_messageJson).toList(),
         }),
         200,
         headers: {
@@ -234,7 +264,11 @@ void main() {
     temp.deleteSync(recursive: true);
   });
 
-  RoomMessage message(String id, {String format = 'wav-pcm16-16k'}) =>
+  RoomMessage message(
+    String id, {
+    String format = 'wav-pcm16-16k',
+    DateTime? createdAt,
+  }) =>
       RoomMessage(
         id: id,
         roomId: room.id,
@@ -247,7 +281,7 @@ void main() {
         format: format,
         sizeBytes: 160044,
         capturedAt: DateTime.now().toUtc(),
-        createdAt: DateTime.now().toUtc(),
+        createdAt: createdAt ?? DateTime.now().toUtc(),
         expiresAt: DateTime.now().toUtc().add(const Duration(minutes: 5)),
         audioUrl: 'http://servidor/messages/$id/audio',
       );
@@ -528,6 +562,88 @@ void main() {
 
       expect(adapter.downloads, 0);
       expect(adapter.receipts, 0);
+    });
+  });
+
+  group('catch-up paginado', () {
+    final base = DateTime.now().toUtc().subtract(const Duration(minutes: 25));
+
+    // Ids no formato de UUID, com o número da mensagem no fim.
+    String idOf(int n) =>
+        '44444444-4444-4444-4444-${n.toString().padLeft(12, '0')}';
+
+    // Mensagem n com created_at crescente, um minuto de distância entre elas.
+    RoomMessage m(int n) => message(
+          idOf(n),
+          createdAt: base.add(Duration(minutes: n)),
+        );
+
+    test('pede de novo até vir página vazia, avançando o since', () async {
+      final pages = [
+        [m(1), m(2)],
+        [m(3)],
+        <RoomMessage>[],
+      ];
+      adapter.catchupPage = (call) => pages[call];
+
+      await session.syncCatchup();
+      await pumpEventQueue();
+
+      expect(adapter.catchups, 3);
+      expect(adapter.catchupSinces, [
+        null,
+        m(2).createdAt,
+        m(3).createdAt,
+      ]);
+      for (final n in [1, 2, 3]) {
+        expect(await session.history.byId(idOf(n)), isNotNull,
+            reason: 'a mensagem $n entrou no histórico');
+      }
+    });
+
+    test('buraco é avisado uma vez, pela primeira página', () async {
+      // Histórico começa 10 min atrás; a janela do servidor começa agora, então
+      // existe buraco entre os dois.
+      await session.history.recordIncoming(
+        m(0),
+        MessageState.received,
+      );
+      adapter.catchupWindowStart = DateTime.now().toUtc();
+      final pages = [
+        [m(1), m(2)],
+        [m(3)],
+        <RoomMessage>[],
+      ];
+      adapter.catchupPage = (call) => pages[call];
+
+      var gaps = 0;
+      final watching = session.gaps.listen((_) => gaps++);
+      await session.syncCatchup();
+      await pumpEventQueue();
+      await watching.cancel();
+
+      expect(adapter.catchups, 3);
+      expect(gaps, 1, reason: 'o mesmo buraco não é avisado a cada página');
+    });
+
+    test('servidor que devolve sempre a mesma página não prende o app',
+        () async {
+      adapter.catchupPage = (call) => [m(1)];
+
+      await session.syncCatchup();
+
+      expect(adapter.catchups, lessThanOrEqualTo(2),
+          reason: 'a segunda página não avançou o since, então o laço para');
+    });
+
+    test('teto de páginas', () async {
+      // Páginas infinitas, cada uma avançando um minuto.
+      adapter.catchupPage = (call) => [m(call + 1)];
+      adapter.latency = Duration.zero;
+
+      await session.syncCatchup();
+
+      expect(adapter.catchups, catchupMaxPages);
     });
   });
 }
