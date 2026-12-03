@@ -31,7 +31,6 @@ void main() {
         reason: 'a janela de catch-up é maior que o prazo de propósito: o '
             'excedente não toca, mas preenche o histórico (spec 2.1)');
     expect(config.frequencyBands, hasLength(2));
-    expect(config.isFrequencyValid(145550000), isTrue);
   });
 
   test('GET /config sincroniza o relógio com desvio pequeno numa LAN', () async {

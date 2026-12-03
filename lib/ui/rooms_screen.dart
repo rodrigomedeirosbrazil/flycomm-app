@@ -3,7 +3,6 @@ import 'package:flutter/services.dart';
 
 import '../room/models.dart';
 import 'app_scope.dart';
-import 'frequency.dart';
 import 'room_screen.dart';
 import 'settings_screen.dart';
 
@@ -30,7 +29,7 @@ class _RoomsScreenState extends State<RoomsScreen> {
 
   /// Abre a sala e **recarrega a lista ao voltar**.
   ///
-  /// Renomear a sala e mudar a frequência acontecem lá dentro, e esta lista é
+  /// Renomear a sala acontece lá dentro, e esta lista é
   /// um `Future` resolvido uma vez: sem recarregar, ela segue mostrando o nome
   /// velho até o app reiniciar. O `room.updated` chega para quem está dentro
   /// da sala; esta tela não está.
@@ -95,7 +94,6 @@ class _RoomsScreenState extends State<RoomsScreen> {
   Future<void> _createRoom() async {
     final scope = AppScope.of(context);
     final name = TextEditingController();
-    final frequency = TextEditingController();
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -109,18 +107,6 @@ class _RoomsScreenState extends State<RoomsScreen> {
               autofocus: true,
               textCapitalization: TextCapitalization.words,
               decoration: const InputDecoration(labelText: 'Nome da sala'),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: frequency,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              inputFormatters: [FrequencyInput()],
-              decoration: const InputDecoration(
-                labelText: 'Frequência (opcional)',
-                suffixText: 'MHz',
-                hintText: '145,550',
-                helperText: 'Dá para combinar depois.',
-              ),
             ),
           ],
         ),
@@ -138,28 +124,12 @@ class _RoomsScreenState extends State<RoomsScreen> {
     );
 
     final chosen = name.text.trim();
-    final rawFrequency = frequency.text.trim();
     name.dispose();
-    frequency.dispose();
 
     if (confirmed != true || chosen.isEmpty || !mounted) return;
 
-    final hz = rawFrequency.isEmpty
-        ? null
-        : scope.config.frequencyHzFromInput(rawFrequency);
-
-    if (rawFrequency.isNotEmpty && hz == null) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text(
-          'Não consegui ler isso como uma frequência das faixas do rádio '
-          '(136–174 e 400–470 MHz). Tente 145,550 ou 145550.',
-        ),
-      ));
-      return;
-    }
-
     try {
-      final room = await scope.rooms.create(name: chosen, frequencyHz: hz);
+      final room = await scope.rooms.create(name: chosen);
       if (!mounted) return;
       _reload();
       await _openRoom(room);
@@ -249,10 +219,7 @@ class _RoomsScreenState extends State<RoomsScreen> {
                   final room = rooms[index];
                   return ListTile(
                     title: Text(room.name),
-                    subtitle: Text(
-                      '${room.members.length} piloto(s) · '
-                      '${formatFrequency(room.frequencyHz)}',
-                    ),
+                    subtitle: Text('${room.members.length} piloto(s)'),
                     trailing: Text(room.inviteCode),
                     onTap: () => _openRoom(room),
                     // O código é ditado em voz alta, às vezes pelo próprio
