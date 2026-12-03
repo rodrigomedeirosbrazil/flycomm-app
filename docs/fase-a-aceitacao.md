@@ -41,3 +41,47 @@ Na sala, falar ~12 s pelo PTT da tela. Conferir:
 | Taxa pedida / respeitada | **pendente** |
 | `size_bytes` dos segmentos 0 e 1 | **pendente** |
 | Voz inteligível, sem buraco na emenda | **pendente** |
+
+---
+
+## Task 10 — Encoder AAC no iOS (AudioConverter) — **pendente**
+
+Estado do código: `ios/Runner/AacEncoderChannel.swift` implementa `start`,
+`encode` e `finish` do canal `flycomm/aac` com `AVAudioConverter` (PCM int16
+16 kHz mono para AAC-LC, 1024 amostras por pacote), registrado em
+`AppDelegate.didInitializeImplicitFlutterEngine`. O arquivo está no target
+Runner e `flutter build ios --debug --no-codesign` compila. Nada disso foi
+executado em iPhone. O código não toca em `AVAudioSession`.
+
+Aparelho: iPhone de bancada, junto com o Samsung.
+
+Build e instalação por `xcrun devicectl device install app` (memória do projeto
+`instalar-nos-aparelhos`). **Nunca** `flutter install`: ele apaga o histórico.
+
+- [ ] **Taxas aplicáveis e escolhida (§11, teste 2).** No log do Xcode, a linha
+  `[FlycommAac] AAC encoder: applicable bit rates [...], requested 24000 bps, chosen ... bps`
+  mostra as taxas que o conversor aceita para 16 kHz mono e a escolhida
+  (esperado 24000). Anotar a lista.
+- [ ] **AAC cruzado entre os sistemas (§11, teste 2).** Fala de ~12 s do iPhone
+  chega ao Samsung e toca; fala do Samsung chega ao iPhone e toca, ambas por
+  `just_audio` com extensão `.aac`.
+- [ ] **Histórico antigo em WAV** (gravado antes desta fase) ainda toca no iPhone.
+- [ ] **Emenda e *priming* (§11, teste 3).** Anotar o que se ouve na emenda entre
+  segmentos da mesma fala e no silêncio do começo da fala. **Se houver estalo
+  audível na emenda, parar e avisar:** a §3.4 da spec pede que a fala toque como
+  uma coisa só, e o plano toca os segmentos em sequência no mesmo player;
+  corrigir isso é desenho novo, não ajuste.
+- [ ] **Segunda fala logo depois** abre um conversor novo sem erro no log (uma
+  sessão por `burst_id`; `start` com sessão aberta a substitui).
+- [ ] **Toque rápido** (menos de 1024 amostras) não sobe segmento vazio e não
+  gera erro no log.
+
+| Medida | Resultado |
+|---|---|
+| Taxas aplicáveis (`applicableEncodeBitRates`) | **pendente** |
+| Taxa escolhida | **pendente** |
+| `size_bytes` dos segmentos 0 e 1 | **pendente** |
+| iPhone para Samsung toca | **pendente** |
+| Samsung para iPhone toca | **pendente** |
+| WAV antigo toca no iPhone | **pendente** |
+| Estalo na emenda / silêncio de *priming* | **pendente** |
