@@ -6,7 +6,10 @@ import 'package:record/record.dart';
 import 'package:uuid/uuid.dart';
 
 import '../trace.dart';
-import 'segmenter.dart';
+import 'aac_encoder.dart';
+import 'aac_segmenter.dart';
+import 'adts.dart';
+import 'audio_format.dart';
 import 'wav.dart';
 
 /// Um segmento fechado, pronto para subir.
@@ -17,7 +20,8 @@ class CapturedSegment {
     required this.index,
     required this.durationMs,
     required this.capturedAt,
-    required this.wavBytes,
+    required this.audioBytes,
+    required this.format,
   });
 
   final String id;
@@ -25,24 +29,50 @@ class CapturedSegment {
   final int index;
   final int durationMs;
   final DateTime capturedAt;
-  final Uint8List wavBytes;
+
+  /// The segment as it goes on the wire and into the history: concatenated ADTS
+  /// frames for [AudioFormat.aac].
+  final Uint8List audioBytes;
+  final String format;
 }
 
-/// Captura PCM 16 bits a 16 kHz em stream e a corta em segmentos.
+/// Captures 16-bit 16 kHz PCM as a stream, encodes it to AAC-LC and cuts it
+/// into segments.
 ///
-/// Grava PCM uma vez: a Fase 3 deriva ADPCM 8 kHz deste mesmo PCM, e gravar
-/// direto em formato comprimido obrigaria a reescrever a camada de áudio.
+/// Captures PCM once, and AAC is a copy encoded from it by our own native code
+/// (spec of 2026-12-03, section 3.5). The `record` package does not hand out
+/// PCM and AAC from the same capture, and two simultaneous captures are not
+/// reliable. The PCM stays necessary for three things: detecting a microphone
+/// that returns silence without an error, the open microphone during a flight
+/// on iOS, which decides what becomes a message from the stream, and VOX.
+///
+/// One encoder session per speech burst, never one per segment: the codec adds
+/// priming silence at the start of every session. A segment closes on a frame
+/// boundary, so the cut is in the metadata and never in the audio.
 class PttRecorder {
   PttRecorder({
     required this.segmentMax,
+    required this.bitRate,
     required DateTime Function() serverNow,
     AudioRecorder? recorder,
+    AacEncoder? encoder,
+    Future<void> Function()? activateSession,
   })  : _serverNow = serverNow,
-        _recorder = recorder ?? AudioRecorder();
+        _recorder = recorder ?? AudioRecorder(),
+        _encoder = encoder ?? PlatformAacEncoder(),
+        _activateSession = activateSession ?? _activateAudioSession;
 
   final Duration segmentMax;
+
+  /// `audio_bitrate_bps` from GET /config.
+  final int bitRate;
   final DateTime Function() _serverNow;
   final AudioRecorder _recorder;
+  final AacEncoder _encoder;
+  final Future<void> Function() _activateSession;
+
+  static Future<void> _activateAudioSession() async =>
+      (await AudioSession.instance).setActive(true);
   final _uuid = const Uuid();
 
   final _segments = StreamController<CapturedSegment>.broadcast();
@@ -52,10 +82,17 @@ class PttRecorder {
   Stream<CapturedSegment> get segments => _segments.stream;
 
   StreamSubscription<Uint8List>? _subscription;
-  PcmSegmenter? _segmenter;
+  AacSegmenter? _segmenter;
   String? _burstId;
   int _index = 0;
   bool _recording = false;
+
+  /// PCM chunks enter the encoder one at a time, in arrival order. [stop] waits
+  /// on this before flushing, so the last chunk is encoded before [finish].
+  Future<void> _pending = Future<void>.value();
+
+  /// Peak of the PCM fed since the last segment closed. Only for the trace.
+  int _peak = 0;
 
   bool get isRecording => _recording;
 
@@ -101,11 +138,15 @@ class PttRecorder {
     // O interruptor que o `record` acionava antes, e que ninguém mais aciona
     // fora de voo. Isto não é um segundo dono da sessão: a configuração
     // continua saindo de `radioSessionConfiguration`, e ativar é idempotente.
-    await (await AudioSession.instance).setActive(true);
+    await _activateSession();
+
+    await _encoder.start(bitRate: bitRate);
 
     _burstId = _uuid.v4();
     _index = 0;
-    _segmenter = PcmSegmenter(segmentMax: segmentMax);
+    _peak = 0;
+    _pending = Future<void>.value();
+    _segmenter = AacSegmenter(framesPerSegment: framesPerSegment(segmentMax));
     _recording = true;
 
     final stream = await _recorder.startStream(
@@ -157,14 +198,32 @@ class PttRecorder {
     );
 
     _subscription = stream.listen(
-      (chunk) {
-        for (final pcm in _segmenter!.add(chunk)) {
-          _emit(pcm);
-        }
-      },
+      _onPcm,
       onError: (Object error, StackTrace stack) =>
           _segments.addError(error, stack),
     );
+  }
+
+  void _onPcm(Uint8List chunk) {
+    final peak = peakAmplitudeOfPcm(chunk);
+    if (peak > _peak) _peak = peak;
+
+    _pending = _pending.then((_) => _encodeChunk(chunk));
+  }
+
+  Future<void> _encodeChunk(Uint8List chunk) async {
+    try {
+      _feed(await _encoder.encode(chunk));
+    } catch (error, stack) {
+      _segments.addError(error, stack);
+    }
+  }
+
+  /// Hands encoded frames to the segmenter and emits every segment they close.
+  void _feed(List<Uint8List> frames) {
+    for (final closed in _segmenter!.add(frames)) {
+      _emit(closed);
+    }
   }
 
   /// O piloto soltou o PTT: fecha o último segmento, que é parcial.
@@ -176,6 +235,16 @@ class PttRecorder {
     _subscription = null;
     await _recorder.stop();
 
+    // The last chunk may still be inside the encoder. It has to go in before
+    // `finish`, or its frames would come out after the flush, out of order.
+    await _pending;
+
+    try {
+      _feed(await _encoder.finish());
+    } catch (error, stack) {
+      _segments.addError(error, stack);
+    }
+
     final tail = _segmenter?.close();
     if (tail != null && tail.isNotEmpty) _emit(tail);
 
@@ -183,23 +252,31 @@ class PttRecorder {
     _burstId = null;
   }
 
-  void _emit(Uint8List pcm) {
+  void _emit(List<Uint8List> frames) {
+    final durationMs = durationMsOfFrames(frames.length);
+
     // O pico é a única coisa que distingue um segmento com fala de um segmento
     // mudo: duração e tamanho saem da contagem de bytes e são idênticos nos
     // dois casos. Sem isto, uma captura que não captou nada sobe com metadado
     // impecável e o defeito só aparece no ouvido de outra pessoa.
-    trace('segmento $_index: ${durationMsOfPcm(pcm.length)}ms '
-        'pico=${peakAmplitudeOfPcm(pcm)}/32768');
+    trace('segmento $_index: ${durationMs}ms pico=$_peak/32768');
+    _peak = 0;
+
+    final builder = BytesBuilder(copy: false);
+    for (final frame in frames) {
+      builder.add(adtsFrame(frame));
+    }
 
     _segments.add(CapturedSegment(
       id: _uuid.v4(),
       burstId: _burstId!,
       index: _index++,
-      durationMs: durationMsOfPcm(pcm.length),
+      durationMs: durationMs,
       // O carimbo do cliente, só para o histórico — a autoridade de frescor é
       // o created_at que o servidor emite.
       capturedAt: _serverNow(),
-      wavBytes: wrapPcmInWav(pcm),
+      audioBytes: builder.takeBytes(),
+      format: AudioFormat.aac,
     ));
   }
 

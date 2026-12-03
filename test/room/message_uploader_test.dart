@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:drift/native.dart';
+import 'package:flycomm/audio/audio_format.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flycomm/history/database.dart';
 import 'package:flycomm/history/history_repository.dart';
@@ -46,7 +47,8 @@ void main() {
         index: 0,
         durationMs: 5000,
         capturedAt: capturedAt ?? fakeNow,
-        wavBytes: Uint8List(44),
+        audioBytes: Uint8List(44),
+        format: AudioFormat.wav,
       );
 
   /// O que o servidor devolve: `createdAt` é o instante em que ele recebeu, que
@@ -74,7 +76,7 @@ void main() {
         burstId: s.burstId,
         index: s.index,
         durationMs: s.durationMs,
-        format: MessageApi.format,
+        format: AudioFormat.wav,
         capturedAt: s.capturedAt,
         audioPath: '/tmp/${s.id}.wav',
       );

@@ -436,7 +436,7 @@ class RoomSession {
   }
 
   Future<void> _publishSegment(CapturedSegment segment) async {
-    final path = await audioStore.write(segment.id, segment.wavBytes);
+    final path = await audioStore.write(segment.id, segment.audioBytes);
 
     await history.recordOutgoing(
       id: segment.id,
@@ -444,7 +444,7 @@ class RoomSession {
       burstId: segment.burstId,
       index: segment.index,
       durationMs: segment.durationMs,
-      format: MessageApi.format,
+      format: segment.format,
       capturedAt: segment.capturedAt,
       audioPath: path,
     );
@@ -456,7 +456,8 @@ class RoomSession {
       index: segment.index,
       durationMs: segment.durationMs,
       capturedAt: segment.capturedAt,
-      wavBytes: segment.wavBytes,
+      audioBytes: segment.audioBytes,
+      format: segment.format,
     ));
   }
 

@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flycomm/audio/aac_encoder.dart';
 import 'package:flycomm/audio/player.dart';
 import 'package:flycomm/audio/recorder.dart';
 import 'package:flycomm/history/audio_store.dart';
@@ -72,10 +73,26 @@ class _SilentPlayer extends SegmentPlayer {
   Future<void> interrupt() async {}
 }
 
+/// O codificador não participa deste teste, e o de verdade usa um canal nativo.
+class _SilentEncoder implements AacEncoder {
+  @override
+  Future<void> start({required int bitRate}) async {}
+
+  @override
+  Future<List<Uint8List>> encode(Uint8List pcm) async => const [];
+
+  @override
+  Future<List<Uint8List>> finish() async => const [];
+}
+
 /// Abre e fecha o PTT sem tocar no microfone.
 class _OpenablePttRecorder extends PttRecorder {
   _OpenablePttRecorder({required super.segmentMax, required super.serverNow})
-      : super(recorder: _SilentRecorder());
+      : super(
+          bitRate: 24000,
+          recorder: _SilentRecorder(),
+          encoder: _SilentEncoder(),
+        );
 
   @override
   Future<void> start() async {}

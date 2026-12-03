@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flycomm/audio/audio_format.dart';
 import 'package:flycomm/audio/wav.dart';
 import 'package:flycomm/room/api_client.dart';
 import 'package:flycomm/room/auth_repository.dart';
@@ -37,7 +38,8 @@ void main() {
         index: index,
         durationMs: durationMs,
         capturedAt: capturedAt ?? DateTime.now().toUtc(),
-        wavBytes: tone(durationMs),
+        audioBytes: tone(durationMs),
+        format: AudioFormat.wav,
       );
 
   setUpAll(() async {
@@ -95,7 +97,8 @@ void main() {
         index: 0,
         durationMs: 1000,
         capturedAt: DateTime.now().toUtc(),
-        wavBytes: sent,
+        audioBytes: sent,
+        format: AudioFormat.wav,
       ),
     );
 

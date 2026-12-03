@@ -96,6 +96,7 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
       uploader: scope.uploader,
       recorder: PttRecorder(
         segmentMax: scope.budgets.segmentMax,
+        bitRate: scope.budgets.audioBitRate,
         serverNow: scope.clock.now,
       ),
       player: SegmentPlayer(),
