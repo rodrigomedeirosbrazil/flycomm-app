@@ -149,8 +149,10 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
     final gesture = GesturePtt(
       start: session.pressPtt,
       stop: session.releasePtt,
-      // Do servidor, não daqui: é o mesmo teto que corta o segmento.
-      ceiling: scope.budgets.segmentMax,
+      // Do servidor, não daqui. É o teto da fala aberta pelo gesto (§5.4 da
+      // spec de 03/12), não o do segmento: a fala pelo fone dura até o segundo
+      // toque, e o segmento só a corta em pedaços para subir.
+      ceiling: scope.budgets.gestureTalkMax,
     );
     gesture.changes.listen((open) {
       if (mounted) setState(() => _gestureOpen = open);

@@ -140,6 +140,8 @@ void main() {
     segmentMax: Duration(seconds: 5),
     catchupWindow: Duration(seconds: 60),
     blobTtl: Duration(minutes: 5),
+    gestureTalkMax: Duration(seconds: 30),
+    audioBitRate: 24000,
   );
 
   const room = Room(

@@ -10,6 +10,8 @@ class Budgets {
     required this.segmentMax,
     required this.catchupWindow,
     required this.blobTtl,
+    required this.gestureTalkMax,
+    required this.audioBitRate,
   });
 
   final Duration playbackDeadline;
@@ -24,6 +26,15 @@ class Budgets {
   final Duration catchupWindow;
   final Duration blobTtl;
 
+  /// Teto de uma fala aberta pelo gesto do fone (§5.4 da spec de 03/12). É a
+  /// rede de proteção para o segundo toque que não chega, e não tem relação
+  /// com `segmentMax`, que só corta a fala em pedaços para subir.
+  final Duration gestureTalkMax;
+
+  /// Taxa de bits do AAC-LC, em bits por segundo. O lado nativo arredonda para
+  /// o valor mais próximo que o encoder da plataforma aceita.
+  final int audioBitRate;
+
   factory Budgets.fromJson(Map<String, dynamic> json) => Budgets(
         playbackDeadline: Duration(milliseconds: json['playback_deadline_ms'] as int),
         radioRelayDeadline: Duration(milliseconds: json['radio_relay_deadline_ms'] as int),
@@ -31,6 +42,8 @@ class Budgets {
         segmentMax: Duration(milliseconds: json['segment_max_ms'] as int),
         catchupWindow: Duration(milliseconds: json['catchup_window_ms'] as int),
         blobTtl: Duration(milliseconds: json['blob_ttl_ms'] as int),
+        gestureTalkMax: Duration(milliseconds: json['gesture_talk_max_ms'] as int),
+        audioBitRate: json['audio_bitrate_bps'] as int,
       );
 }
 
