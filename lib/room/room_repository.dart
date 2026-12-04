@@ -21,7 +21,7 @@ class RoomRepository {
       'POST',
       '/rooms',
       data: {
-        if (name != null) 'name': name,
+        'name': ?name,
         'frequency_hz': frequencyHz,
       },
     );
@@ -77,10 +77,8 @@ class RoomRepository {
       'PATCH',
       '/rooms/$roomId',
       data: {
-        if (clearName) 'name': null
-        else if (name != null) 'name': name,
-        if (clearFrequency) 'frequency_hz': null
-        else if (frequencyHz != null) 'frequency_hz': frequencyHz,
+        if (clearName) 'name': null else 'name': ?name,
+        if (clearFrequency) 'frequency_hz': null else 'frequency_hz': ?frequencyHz,
       },
     );
 
