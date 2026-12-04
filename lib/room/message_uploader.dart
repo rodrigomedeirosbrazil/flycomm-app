@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+
 import '../history/history_repository.dart';
 import 'api_client.dart';
 import 'budgets.dart';
@@ -62,9 +64,15 @@ class MessageUploader {
   Future<void>? _worker;
   Completer<void>? _sleeping;
 
-  /// Quantos segmentos ainda esperam um desfecho. Existe para os testes e para
-  /// a tela saber que há coisa em trânsito.
-  int get pendingCount => _pending.length;
+  // Existe para a atualização do app saber que instalar agora mataria fala
+  // não entregue.
+  final _pendingCount = ValueNotifier<int>(0);
+
+  /// Quantos segmentos ainda esperam um desfecho, de forma observável.
+  ValueListenable<int> get pending => _pendingCount;
+
+  /// Quantos segmentos ainda esperam um desfecho.
+  int get pendingCount => _pendingCount.value;
 
   /// Entrega o segmento à fila e completa quando ele chega a um desfecho:
   /// entregue, entregue atrasada ou não entregue. Nunca lança — a falha de um
@@ -73,6 +81,7 @@ class MessageUploader {
   Future<void> upload(OutgoingSegment segment) {
     final pending = _Pending(segment);
     _pending.add(pending);
+    _pendingCount.value = _pending.length;
 
     // Um segmento fresco que chega enquanto o trabalhador dorme entre
     // tentativas de um atrasado não pode esperar o cochilo terminar.
@@ -173,6 +182,7 @@ class MessageUploader {
 
   void _finish(_Pending pending) {
     _pending.remove(pending);
+    _pendingCount.value = _pending.length;
     if (!pending.done.isCompleted) pending.done.complete();
   }
 

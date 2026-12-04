@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:drift/native.dart';
@@ -264,5 +265,24 @@ void main() {
 
     await primeiraDone;
     expect((await history.byId('primeira'))!.state, MessageState.undelivered);
+  });
+
+  test('pending avisa ao entrar na fila e ao chegar a um desfecho', () async {
+    final s = segment();
+    await recordIt(s);
+    final gate = Completer<RoomMessage>();
+    final uploader = build((_) => gate.future);
+    final seen = <int>[];
+    uploader.pending.addListener(() => seen.add(uploader.pending.value));
+
+    final done = uploader.upload(s);
+    expect(uploader.pending.value, 1);
+    expect(uploader.pendingCount, 1);
+
+    gate.complete(accepted(s));
+    await done;
+
+    expect(uploader.pending.value, 0);
+    expect(seen, [1, 0]);
   });
 }
