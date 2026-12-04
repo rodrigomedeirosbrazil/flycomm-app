@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flycomm/update/github_release.dart';
 
@@ -52,4 +54,67 @@ void main() {
     final j = fixture()..['tag_name'] = 'v1.2.3';
     expect(parseLatestRelease(j), isNull);
   });
+
+  group('GithubReleases', () {
+    Dio dioWith(Future<ResponseBody> Function(RequestOptions) handler) =>
+        Dio()..httpClientAdapter = _FakeAdapter(handler);
+
+    ResponseBody json(String body, int status) =>
+        ResponseBody.fromString(body, status, headers: {
+          Headers.contentTypeHeader: ['application/json'],
+        });
+
+    final fixtureText =
+        File('test/update/fixtures/latest_release.json').readAsStringSync();
+
+    test('latest returns parsed release on 200', () async {
+      final api =
+          GithubReleases(dio: dioWith((_) async => json(fixtureText, 200)));
+      final r = await api.latest();
+      expect(r.tag, '2026-12-03.1');
+    });
+
+    test('non-200 throws UpdateCheckFailed', () async {
+      final api = GithubReleases(
+          dio: dioWith((_) async =>
+              json('{"message":"API rate limit exceeded"}', 403)));
+      await expectLater(api.latest(), throwsA(isA<UpdateCheckFailed>()));
+    });
+
+    test('html body throws UpdateCheckFailed', () async {
+      final api = GithubReleases(
+          dio: dioWith((_) async =>
+              ResponseBody.fromString('<html>oops</html>', 200, headers: {
+                Headers.contentTypeHeader: ['text/html'],
+              })));
+      await expectLater(api.latest(), throwsA(isA<UpdateCheckFailed>()));
+    });
+
+    test('unexpected release shape throws UpdateCheckFailed', () async {
+      final j = fixture()..['assets'] = <dynamic>[];
+      final api =
+          GithubReleases(dio: dioWith((_) async => json(jsonEncode(j), 200)));
+      await expectLater(api.latest(), throwsA(isA<UpdateCheckFailed>()));
+    });
+
+    test('network error throws UpdateCheckFailed', () async {
+      final api = GithubReleases(
+          dio: dioWith((o) async => throw DioException(
+              requestOptions: o, type: DioExceptionType.connectionError)));
+      await expectLater(api.latest(), throwsA(isA<UpdateCheckFailed>()));
+    });
+  });
+}
+
+class _FakeAdapter implements HttpClientAdapter {
+  _FakeAdapter(this.handler);
+  final Future<ResponseBody> Function(RequestOptions) handler;
+
+  @override
+  Future<ResponseBody> fetch(RequestOptions options,
+          Stream<Uint8List>? requestStream, Future<void>? cancelFuture) =>
+      handler(options);
+
+  @override
+  void close({bool force = false}) {}
 }

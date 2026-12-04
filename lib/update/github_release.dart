@@ -1,3 +1,5 @@
+import 'package:dio/dio.dart';
+
 import 'release_version.dart';
 
 /// Release do GitHub com tudo que o app precisa para baixar e conferir o APK.
@@ -55,4 +57,59 @@ AvailableRelease? parseLatestRelease(Map<String, dynamic> json) {
     sizeBytes: size,
     sha256: hex,
   );
+}
+
+/// A checagem não produziu um release utilizável. [message] é legível para a
+/// checagem manual; na automática a falha é engolida.
+class UpdateCheckFailed implements Exception {
+  const UpdateCheckFailed(this.message);
+  final String message;
+
+  @override
+  String toString() => 'UpdateCheckFailed: $message';
+}
+
+/// `releases/latest` do repositório, sem token. Usa um `Dio` próprio: outra
+/// base e sem o `Authorization` do `ApiClient`.
+class GithubReleases {
+  GithubReleases({Dio? dio})
+      : _dio = dio ??
+            Dio(BaseOptions(
+              connectTimeout: const Duration(seconds: 10),
+              receiveTimeout: const Duration(seconds: 10),
+              sendTimeout: const Duration(seconds: 10),
+            ));
+
+  static const _url =
+      'https://api.github.com/repos/rodrigomedeirosbrazil/flycomm-app/releases/latest';
+
+  final Dio _dio;
+
+  Future<AvailableRelease> latest() async {
+    final Response<Object?> res;
+    try {
+      res = await _dio.get<Object?>(
+        _url,
+        options: Options(
+          headers: {'Accept': 'application/vnd.github+json'},
+          validateStatus: (_) => true,
+          responseType: ResponseType.json,
+        ),
+      );
+    } on DioException catch (e) {
+      throw UpdateCheckFailed(e.message ?? 'falha de rede');
+    }
+    if (res.statusCode != 200) {
+      throw UpdateCheckFailed('o GitHub respondeu ${res.statusCode}');
+    }
+    final body = res.data;
+    if (body is! Map<String, dynamic>) {
+      throw const UpdateCheckFailed('resposta do GitHub inesperada');
+    }
+    final release = parseLatestRelease(body);
+    if (release == null) {
+      throw const UpdateCheckFailed('o release está num formato inesperado');
+    }
+    return release;
+  }
 }
