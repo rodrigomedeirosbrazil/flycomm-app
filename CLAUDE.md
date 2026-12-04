@@ -4,6 +4,8 @@ App Flutter da sala de pilotos. Leia
 [docs/specs/2026-12-03-so-internet-design.md](docs/specs/2026-12-03-so-internet-design.md)
 antes de qualquer coisa — é a direção atual, e revisa partes das anteriores.
 Depois leia
+[docs/specs/2026-12-03-sala-pela-frequencia-design.md](docs/specs/2026-12-03-sala-pela-frequencia-design.md),
+que faz a sala ser achada pela frequência e revisa a §3 da Fase 2, e
 [docs/specs/2026-09-13-fase-2-sala-e-backend-design.md](docs/specs/2026-09-13-fase-2-sala-e-backend-design.md),
 que define o escopo e o contrato da sala.
 

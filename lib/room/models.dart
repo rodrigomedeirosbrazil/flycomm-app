@@ -1,3 +1,5 @@
+import 'frequency.dart';
+
 class Member {
   const Member({
     required this.id,
@@ -34,7 +36,8 @@ class Room {
   });
 
   final int id;
-  final String name;
+  /// Opcional: sem nome, a sala é a frequência (veja [title]).
+  final String? name;
 
   /// Inteiro em Hz, nullable. Nullable descreve com honestidade o estado
   /// "ainda não combinamos a frequência", que continua real depois da Fase 3.
@@ -43,10 +46,23 @@ class Room {
   final int createdBy;
   final List<Member> members;
 
-  Room copyWith({String? name, int? frequencyHz, bool clearFrequency = false}) =>
+  /// O que o piloto lê: o nome, ou a frequência quando não há nome. Só uma
+  /// sala antiga, sem nenhum dos dois, cai em "Sala sem nome".
+  String get title {
+    final hz = frequencyHz;
+
+    return name ?? (hz == null ? 'Sala sem nome' : formatFrequency(hz));
+  }
+
+  Room copyWith({
+    String? name,
+    bool clearName = false,
+    int? frequencyHz,
+    bool clearFrequency = false,
+  }) =>
       Room(
         id: id,
-        name: name ?? this.name,
+        name: clearName ? null : (name ?? this.name),
         frequencyHz: clearFrequency ? null : (frequencyHz ?? this.frequencyHz),
         inviteCode: inviteCode,
         createdBy: createdBy,
@@ -55,7 +71,7 @@ class Room {
 
   factory Room.fromJson(Map<String, dynamic> json) => Room(
         id: json['id'] as int,
-        name: json['name'] as String,
+        name: json['name'] as String?,
         frequencyHz: json['frequency_hz'] as int?,
         inviteCode: json['invite_code'] as String,
         createdBy: json['created_by'] as int,
