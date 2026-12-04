@@ -11,4 +11,10 @@ void main() {
       expect(Env.tlsFor('http://192.168.0.10:8000'), isFalse);
     });
   });
+
+  group('Env.updatesEnabled', () {
+    test('sem o --dart-define a atualização fica desligada', () {
+      expect(Env.updatesEnabled, isFalse);
+    });
+  });
 }

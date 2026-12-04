@@ -9,6 +9,12 @@ class Env {
   static const wsPort = int.fromEnvironment('FLYCOMM_WS_PORT', defaultValue: 8080);
   static const wsKey = String.fromEnvironment('FLYCOMM_WS_KEY');
 
+  /// Só o build do CI (`release.yml`) passa `FLYCOMM_UPDATES=github`. Build de
+  /// bancada aponta para a LAN e não pode se oferecer para "atualizar" para um
+  /// release que aponta para produção (§5.2 da spec de atualização).
+  static const updatesEnabled =
+      String.fromEnvironment('FLYCOMM_UPDATES') == 'github';
+
   /// Derivado de `FLYCOMM_HTTP`, não de um --dart-define próprio: API e
   /// WebSocket atravessam a mesma borda (nginx/LB), então um esquema e o outro
   /// sempre sobem juntos. Um define separado deixaria digitar `https` com

@@ -1,5 +1,10 @@
 import 'package:flutter/material.dart';
 
+import 'dart:io';
+
+import 'package:dio/dio.dart';
+import 'package:path_provider/path_provider.dart';
+
 import 'audio/media_buttons.dart';
 import 'audio/player.dart';
 import 'env.dart';
@@ -16,6 +21,10 @@ import 'room/message_uploader.dart';
 import 'room/room_repository.dart';
 import 'room/server_clock.dart';
 import 'ui/app_scope.dart';
+import 'update/apk_download.dart';
+import 'update/github_release.dart';
+import 'update/update_controller.dart';
+import 'update/update_platform.dart';
 import 'ui/rooms_screen.dart';
 
 final _theme = ThemeData(
@@ -91,6 +100,43 @@ class _BootstrapState extends State<_Bootstrap> {
     final history = HistoryRepository(db);
     final messageApi = MessageApi(api: api);
 
+    // Antes do AppScope porque o controller observa as pendências do uploader.
+    final uploader = MessageUploader(
+      clock: clock,
+      budgets: config.budgets,
+      history: history,
+      publish: messageApi.publish,
+    );
+
+    // Só no build do CI e só em Android (§5.2). A checagem de abertura NÃO sai
+    // daqui: é depois que a lista de salas aparece.
+    UpdateController? updates;
+    if (Env.updatesEnabled && Platform.isAndroid) {
+      final updatesDir = Directory(
+        '${(await getTemporaryDirectory()).path}/updates',
+      )..createSync(recursive: true);
+      final downloadDio = Dio();
+      updates = UpdateController(
+        fetchLatest: GithubReleases().latest,
+        platform: MethodChannelUpdatePlatform(),
+        pendingUploads: uploader.pending,
+        updatesDir: updatesDir,
+        download: ({
+          required Uri url,
+          required File to,
+          required void Function(int, int) onProgress,
+          required CancelToken cancel,
+        }) =>
+            downloadApk(
+          dio: downloadDio,
+          url: url,
+          to: to,
+          onProgress: onProgress,
+          cancel: cancel,
+        ),
+      );
+    }
+
     return AppScope(
       api: api,
       clock: clock,
@@ -102,12 +148,8 @@ class _BootstrapState extends State<_Bootstrap> {
       history: history,
       audioStore: await AudioStore.open(),
       mediaButtons: widget.mediaButtons,
-      uploader: MessageUploader(
-        clock: clock,
-        budgets: config.budgets,
-        history: history,
-        publish: messageApi.publish,
-      ),
+      uploader: uploader,
+      updates: updates,
       user: ValueNotifier(user),
       child: DatabaseHolder(db: db, child: const _Shell()),
     );

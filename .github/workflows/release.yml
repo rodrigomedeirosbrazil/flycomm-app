@@ -100,7 +100,7 @@ jobs:
       # test/integration/ fala com o flycomm-server de verdade (docker compose
       # com seed) e não roda no runner. O resto é onde mora a correção.
       - name: Testes de unidade
-        run: flutter test test/audio test/history test/room test/ui
+        run: flutter test test/audio test/history test/room test/ui test/update
 
       # --- assinatura ---------------------------------------------------
       - name: Restaurar a keystore de release
@@ -146,7 +146,8 @@ jobs:
             --dart-define=FLYCOMM_HTTP="$FLYCOMM_HTTP" \
             --dart-define=FLYCOMM_WS_HOST="$FLYCOMM_WS_HOST" \
             --dart-define=FLYCOMM_WS_PORT="$FLYCOMM_WS_PORT" \
-            --dart-define=FLYCOMM_WS_KEY="$REVERB_APP_KEY"
+            --dart-define=FLYCOMM_WS_KEY="$REVERB_APP_KEY" \
+            --dart-define=FLYCOMM_UPDATES=github
 
       - name: Conferir que o APK saiu com a chave de release
         run: |

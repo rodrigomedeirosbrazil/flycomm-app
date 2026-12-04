@@ -12,6 +12,7 @@ import '../room/message_api.dart';
 import '../room/message_uploader.dart';
 import '../room/room_repository.dart';
 import '../room/server_clock.dart';
+import '../update/update_controller.dart';
 
 /// Tudo que vive enquanto o app vive. Um InheritedWidget basta: não há estado
 /// global mutável aqui, só as dependências já construídas.
@@ -30,6 +31,7 @@ class AppScope extends InheritedWidget {
     required this.mediaButtons,
     required this.uploader,
     required this.user,
+    this.updates,
     required super.child,
   });
 
@@ -50,6 +52,13 @@ class AppScope extends InheritedWidget {
   /// minutos e precisa atravessar o piloto sair da tela. Continua sendo fila em
   /// memória, que morre com o processo: não é fila de saída persistente.
   final MessageUploader uploader;
+
+  /// Nulo em iOS e em qualquer build que não veio do CI: lá a feature não
+  /// existe, e um build de bancada apontando para a LAN não deve se oferecer
+  /// para "atualizar" para um release de produção (§5.2 da spec). Mora no
+  /// escopo porque o estado "APK baixado" precisa ser visto em "Minhas salas" e
+  /// na Configuração e sobreviver a entrar e sair de sala.
+  final UpdateController? updates;
 
   /// Quem é o piloto. Muda num lugar só — a tela de configuração — e é lido em
   /// outro, que é exatamente o caso para o qual o Flutter oferece
