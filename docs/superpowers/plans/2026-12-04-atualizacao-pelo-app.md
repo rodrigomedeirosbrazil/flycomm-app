@@ -158,7 +158,7 @@ Os casos negativos partem da fixture decodificada e alteram o mapa.
 **Interfaces:**
 - Produces:
   - `class UpdateCheckFailed implements Exception { final String message; }`
-  - `class GithubReleases { GithubReleases({Dio? dio}); Future<AvailableRelease?> latest(); }` — 200 → `parseLatestRelease`; qualquer outro status, erro de rede ou corpo que não é objeto JSON → lança `UpdateCheckFailed`. `Dio` próprio (não o do `ApiClient`: outra base, sem `Authorization`), com `Accept: application/vnd.github+json` e timeouts de 10 s.
+  - `class GithubReleases { GithubReleases({Dio? dio}); Future<AvailableRelease> latest(); }` — 200 → `parseLatestRelease`; se ele devolver `null`, lança `UpdateCheckFailed('o release está num formato inesperado')` (spec §5.3: na manual isso aparece; na abertura é engolido como qualquer falha). Qualquer outro status, erro de rede ou corpo que não é objeto JSON → lança `UpdateCheckFailed`. `Dio` próprio (não o do `ApiClient`: outra base, sem `Authorization`), com `Accept: application/vnd.github+json` e timeouts de 10 s.
   - `Future<void> downloadApk({required Dio dio, required Uri url, required File to, required void Function(int received, int total) onProgress, required CancelToken cancel})` — baixa para `<to>.part` e renomeia para `to` só no fim; em qualquer erro ou cancelamento apaga o `.part` e relança.
   - `Future<bool> sha256Matches(File file, String expectedHex)` — lê em stream (`sha256.bind(file.openRead())`), não carrega 61 MB na memória.
 
