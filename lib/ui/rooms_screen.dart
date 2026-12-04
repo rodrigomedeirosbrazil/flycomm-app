@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
+import '../room/api_client.dart';
+import '../room/frequency.dart';
 import '../room/models.dart';
 import 'app_scope.dart';
+import 'frequency_field.dart';
 import 'room_screen.dart';
 import 'settings_screen.dart';
 
@@ -40,43 +42,104 @@ class _RoomsScreenState extends State<RoomsScreen> {
     if (mounted) _reload();
   }
 
-  Future<void> _joinByCode() async {
-    final controller = TextEditingController();
+  String _message(Object error) =>
+      error is ApiException ? error.message : '$error';
 
-    final code = await showDialog<String>(
+  void _snack(String text) => ScaffoldMessenger.of(context)
+      .showSnackBar(SnackBar(content: Text(text)));
+
+  /// "Ana, Beto, Tiago e mais 3": até 3 nomes e o resto contado (D6).
+  String _who(Room room) {
+    final names = room.members.map((m) => m.displayName).toList();
+    final shown = names.take(3).join(', ');
+    final more = names.length - 3;
+    return more > 0 ? '$shown e mais $more' : shown;
+  }
+
+  /// Entra na frequência: o sexto dígito dispara a busca, sem botão.
+  Future<void> _joinFrequency() async {
+    final digits = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Entrar por código'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          textCapitalization: TextCapitalization.characters,
-          decoration: const InputDecoration(
-            hintText: 'FLY-7K2M',
-            helperText: 'Pode digitar sem hífen e em minúscula',
-          ),
+        title: const Text('Entrar na frequência'),
+        content: FrequencyField(
+          onCompleted: (value) => Navigator.pop(context, value),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context),
             child: const Text('Cancelar'),
           ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, controller.text.trim()),
-            child: const Text('Entrar'),
-          ),
         ],
       ),
     );
 
-    controller.dispose();
+    final hz = digits == null ? null : frequencyHzFromDigits(digits);
+    if (hz == null || !mounted) return;
 
-    if (code == null || code.isEmpty || !mounted) return;
-
+    final scope = AppScope.of(context);
     setState(() => _joining = true);
 
+    List<Room> found;
     try {
-      final room = await AppScope.of(context).rooms.join(code);
+      found = await scope.rooms.searchByFrequency(hz);
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _joining = false);
+      _snack('Não deu para buscar: ${_message(error)}');
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _joining = false);
+
+    if (found.isEmpty) {
+      await _createRoom(frequencyHz: hz, asked: true);
+      return;
+    }
+
+    final Room? chosen;
+    if (found.length == 1) {
+      final room = found.single;
+      final yes = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text('Entrar em ${room.title}?'),
+          content: Text(_who(room)),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Entrar'),
+            ),
+          ],
+        ),
+      );
+      chosen = yes == true ? room : null;
+    } else {
+      chosen = await showDialog<Room>(
+        context: context,
+        builder: (context) => SimpleDialog(
+          title: Text('Salas na ${formatFrequency(hz)}'),
+          children: [
+            for (final room in found)
+              ListTile(
+                title: Text(room.title),
+                subtitle: Text(_who(room)),
+                onTap: () => Navigator.pop(context, room),
+              ),
+          ],
+        ),
+      );
+    }
+
+    if (chosen == null || !mounted) return;
+
+    setState(() => _joining = true);
+    try {
+      final room = await scope.rooms.joinRoom(chosen.id);
       if (!mounted) return;
       setState(() => _joining = false);
       _reload();
@@ -84,59 +147,75 @@ class _RoomsScreenState extends State<RoomsScreen> {
     } catch (error) {
       if (!mounted) return;
       setState(() => _joining = false);
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Não deu para entrar: $error')));
+      _snack('Não deu para entrar: ${_message(error)}');
     }
   }
 
-  /// Cria e **abre** a sala criada, mesmo desfecho de entrar por código: quem
-  /// acabou de criar quer o código de convite, que está lá dentro.
-  Future<void> _createRoom() async {
+  /// Cria e **abre** a sala criada. Vindo da busca vazia, a frequência já está
+  /// escolhida ("Ninguém na 148.180. Criar sala?") e só o nome falta; vindo do
+  /// +, o piloto digita a frequência aqui, e o campo não envia sozinho.
+  Future<void> _createRoom({int? frequencyHz, bool asked = false}) async {
     final scope = AppScope.of(context);
     final name = TextEditingController();
+    var digits = '';
 
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Nova sala'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: name,
-              autofocus: true,
-              textCapitalization: TextCapitalization.words,
-              decoration: const InputDecoration(labelText: 'Nome da sala'),
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialog) => AlertDialog(
+          title: Text(asked
+              ? 'Ninguém na ${formatFrequency(frequencyHz!)}. Criar sala?'
+              : 'Nova sala'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (!asked)
+                  FrequencyField(
+                    onCompleted: (value) => setDialog(() => digits = value),
+                    onChanged: (value) => setDialog(() => digits = value),
+                  ),
+                TextField(
+                  controller: name,
+                  textCapitalization: TextCapitalization.words,
+                  decoration: const InputDecoration(
+                    labelText: 'Nome da sala (opcional)',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: asked || frequencyHzFromDigits(digits) != null
+                  ? () => Navigator.pop(context, true)
+                  : null,
+              child: const Text('Criar'),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancelar'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Criar'),
-          ),
-        ],
       ),
     );
 
     final chosen = name.text.trim();
     name.dispose();
 
-    if (confirmed != true || chosen.isEmpty || !mounted) return;
+    final hz = frequencyHz ?? frequencyHzFromDigits(digits);
+    if (confirmed != true || hz == null || !mounted) return;
 
     try {
-      final room = await scope.rooms.create(name: chosen);
+      final room = await scope.rooms
+          .create(name: chosen.isEmpty ? null : chosen, frequencyHz: hz);
       if (!mounted) return;
       _reload();
       await _openRoom(room);
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Não deu para criar: $error')));
+      _snack('Não deu para criar: ${_message(error)}');
     }
   }
 
@@ -146,7 +225,7 @@ class _RoomsScreenState extends State<RoomsScreen> {
           title: const Text('Minhas salas'),
           actions: [
             IconButton(
-              onPressed: _createRoom,
+              onPressed: () => _createRoom(),
               icon: const Icon(Icons.add),
               tooltip: 'Nova sala',
             ),
@@ -160,15 +239,15 @@ class _RoomsScreenState extends State<RoomsScreen> {
           ],
         ),
         floatingActionButton: FloatingActionButton.extended(
-          onPressed: _joining ? null : _joinByCode,
+          onPressed: _joining ? null : _joinFrequency,
           icon: _joining
               ? const SizedBox(
                   width: 20,
                   height: 20,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
-              : const Icon(Icons.qr_code),
-          label: const Text('Entrar por código'),
+              : const Icon(Icons.settings_input_antenna),
+          label: const Text('Entrar na frequência'),
         ),
         body: FutureBuilder<List<Room>>(
           future: _rooms,
@@ -204,7 +283,7 @@ class _RoomsScreenState extends State<RoomsScreen> {
               return _Refreshable(
                 onRefresh: _reload,
                 child: const Text(
-                  'Nenhuma sala ainda.\nCrie uma no + ou entre por um código.',
+                  'Nenhuma sala ainda.\nCrie uma no + ou entre pela frequência.',
                   textAlign: TextAlign.center,
                 ),
               );
@@ -220,18 +299,10 @@ class _RoomsScreenState extends State<RoomsScreen> {
                   return ListTile(
                     title: Text(room.title),
                     subtitle: Text('${room.members.length} piloto(s)'),
-                    trailing: Text(room.inviteCode),
+                    trailing: room.frequencyHz == null
+                        ? null
+                        : Text(formatFrequency(room.frequencyHz!)),
                     onTap: () => _openRoom(room),
-                    // O código é ditado em voz alta, às vezes pelo próprio
-                    // rádio. Copiar tira o erro de transcrição do caminho.
-                    onLongPress: () async {
-                      await Clipboard.setData(
-                          ClipboardData(text: room.inviteCode));
-                      if (!context.mounted) return;
-                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-                        content: Text('${room.inviteCode} copiado'),
-                      ));
-                    },
                   );
                 },
               ),

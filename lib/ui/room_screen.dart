@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../audio/cues.dart';
@@ -261,58 +260,15 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
     final name = controller.text.trim();
     controller.dispose();
 
-    if (confirmed != true || name.isEmpty) return;
+    if (confirmed != true) return;
 
     // Sem setState: a mudança volta por room.updated e chega em todo mundo sem
-    // recarregar.
-    await scope.rooms.update(session.current.id, name: name);
-  }
-
-  /// O código em fonte grande e monoespaçada porque ele é **ditado em voz
-  /// alta**, às vezes pelo próprio rádio — é a mesma razão pela qual o
-  /// alfabeto dele não tem 0/O nem 1/I.
-  Future<void> _showInviteCode() async {
-    final code = _session!.current.inviteCode;
-
-    await showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Código de convite'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SelectableText(
-              code,
-              style: const TextStyle(
-                fontSize: 40,
-                fontWeight: FontWeight.bold,
-                fontFamily: 'monospace',
-                letterSpacing: 4,
-              ),
-            ),
-            const SizedBox(height: 12),
-            const Text(
-              'Quem digitar isto entra na sala. Vale em minúscula, sem hífen '
-              'e sem o FLY.',
-              textAlign: TextAlign.center,
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Fechar'),
-          ),
-          FilledButton.icon(
-            onPressed: () async {
-              await Clipboard.setData(ClipboardData(text: code));
-              if (context.mounted) Navigator.pop(context);
-            },
-            icon: const Icon(Icons.copy),
-            label: const Text('Copiar'),
-          ),
-        ],
-      ),
+    // recarregar. Campo vazio tira o nome, e a sala volta a aparecer pela
+    // frequência.
+    await scope.rooms.update(
+      session.current.id,
+      name: name.isEmpty ? null : name,
+      clearName: name.isEmpty,
     );
   }
 
@@ -329,8 +285,8 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
         title: Text('Sair de ${session.current.title}?'),
         content: const Text(
           'Você para de receber as falas desta sala. O histórico deste voo '
-          'continua no aparelho. Para voltar, precisa do código de convite de '
-          'novo.',
+          'continua no aparelho. Para voltar, é só entrar na frequência '
+          'de novo.',
         ),
         actions: [
           TextButton(
@@ -395,13 +351,11 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
           PopupMenuButton<String>(
             onSelected: (value) => switch (value) {
               'rename' => _renameRoom(),
-              'code' => _showInviteCode(),
               'leave' => _leaveRoom(),
               _ => null,
             },
             itemBuilder: (context) => const [
               PopupMenuItem(value: 'rename', child: Text('Renomear sala')),
-              PopupMenuItem(value: 'code', child: Text('Código de convite')),
               PopupMenuItem(value: 'leave', child: Text('Sair da sala')),
             ],
           ),
