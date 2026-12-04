@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- O Dart baixa o APK em getTemporaryDirectory()/updates/, que no Android
+         é o cacheDir do app. Só essa pasta é entregue ao instalador. -->
+    <cache-path name="updates" path="updates/"/>
+</paths>
