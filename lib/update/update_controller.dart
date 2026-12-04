@@ -169,6 +169,9 @@ class UpdateController extends ChangeNotifier {
     }
   }
 
+  /// A UI pergunta antes de abrir a explicação da permissão.
+  Future<bool> canInstall() => _platform.canInstall();
+
   void dismiss() {
     _dismissed = true;
     notifyListeners();

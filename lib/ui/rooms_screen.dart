@@ -7,6 +7,7 @@ import 'app_scope.dart';
 import 'frequency_field.dart';
 import 'room_screen.dart';
 import 'settings_screen.dart';
+import 'update_banner.dart';
 
 class RoomsScreen extends StatefulWidget {
   const RoomsScreen({super.key});
@@ -18,6 +19,17 @@ class RoomsScreen extends StatefulWidget {
 class _RoomsScreenState extends State<RoomsScreen> {
   late Future<List<Room>> _rooms;
   bool _joining = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Uma vez por abertura, depois que a lista aparece. Em `initState` e não em
+    // `didChangeDependencies`, que roda a cada `_reload`.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      AppScope.of(context).updates?.checkOnStart();
+    });
+  }
 
   @override
   void didChangeDependencies() {
@@ -249,7 +261,16 @@ class _RoomsScreenState extends State<RoomsScreen> {
               : const Icon(Icons.settings_input_antenna),
           label: const Text('Entrar na frequência'),
         ),
-        body: FutureBuilder<List<Room>>(
+        body: Column(
+          children: [
+            if (AppScope.of(context).updates case final updates?)
+              UpdateBanner(controller: updates),
+            Expanded(child: _list()),
+          ],
+        ),
+      );
+
+  Widget _list() => FutureBuilder<List<Room>>(
           future: _rooms,
           builder: (context, snapshot) {
             if (snapshot.hasError) {
@@ -308,8 +329,7 @@ class _RoomsScreenState extends State<RoomsScreen> {
               ),
             );
           },
-        ),
-      );
+        );
 }
 
 /// Conteúdo centralizado que ainda assim aceita puxar para atualizar.

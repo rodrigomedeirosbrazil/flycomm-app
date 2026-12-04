@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 
 import '../env.dart';
 import 'app_scope.dart';
+import '../update/github_release.dart';
+import '../update/update_controller.dart';
 import 'media_button_log.dart';
+import 'update_flow.dart';
 
 /// A configuração do piloto.
 ///
@@ -23,6 +26,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _saving = false;
   bool _saved = false;
   String? _problem;
+  bool _checking = false;
+  String? _updateNote;
 
   @override
   void didChangeDependencies() {
@@ -94,6 +99,75 @@ class _SettingsScreenState extends State<SettingsScreen> {
       builder: (context) => MediaButtonLog(handler: buttons),
     );
   }
+
+  Future<void> _checkUpdate(UpdateController updates) async {
+    setState(() {
+      _checking = true;
+      _updateNote = null;
+    });
+    String? note;
+    try {
+      final found = await updates.checkManually();
+      if (found == null) note = 'Você já está na mais nova.';
+    } on UpdateCheckFailed catch (error) {
+      note = 'Não deu para verificar: ${error.message}';
+    } catch (error) {
+      note = 'Não deu para verificar: $error';
+    }
+    if (!mounted) return;
+    setState(() {
+      _checking = false;
+      _updateNote = note;
+    });
+  }
+
+  Widget _updateSection(UpdateController updates) => ListenableBuilder(
+        listenable: updates,
+        builder: (context, _) {
+          final s = updates.state;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _Row('Versão', updates.installed?.versionName ?? '—'),
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: OutlinedButton(
+                  onPressed: _checking ? null : () => _checkUpdate(updates),
+                  child: const Text('Verificar atualização'),
+                ),
+              ),
+              if (_updateNote != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(_updateNote!),
+                ),
+              if (s is Available) ...[
+                const SizedBox(height: 8),
+                Text('Versão nova disponível: ${s.release.tag}'),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: FilledButton(
+                    onPressed: () => runUpdate(context, updates),
+                    child: const Text('Atualizar'),
+                  ),
+                ),
+              ],
+              if (s is ReadyToInstall) ...[
+                const SizedBox(height: 8),
+                Text('Versão nova disponível: ${s.release.tag}. Baixada.'),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: FilledButton(
+                    onPressed: () => runInstall(context, updates),
+                    child: const Text('Instalar'),
+                  ),
+                ),
+              ],
+            ],
+          );
+        },
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -172,6 +246,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     '${scope.clock.skew.inMilliseconds} ms'
                 : 'ainda não sincronizado',
           ),
+          if (scope.updates case final updates?) _updateSection(updates),
           const SizedBox(height: 12),
           Text('Orçamentos de tempo', style: text.labelLarge),
           const SizedBox(height: 4),
