@@ -44,16 +44,40 @@ void main() {
     expect(mine.map((r) => r.inviteCode), contains('FLY-TEST'));
   });
 
-  test('frequência é inteiro em Hz e pode ser limpa', () async {
+  test('frequência é inteiro em Hz e não pode ser limpa', () async {
     final created = await rooms.create(name: 'Sala de teste', frequencyHz: 145550000);
     expect(created.frequencyHz, 145550000);
 
-    final cleared = await rooms.update(created.id, clearFrequency: true);
-    expect(cleared.frequencyHz, isNull,
-        reason: 'nullable descreve "ainda não combinamos a frequência"');
+    await expectLater(
+      rooms.update(created.id, clearFrequency: true),
+      throwsA(isA<ApiException>().having((e) => e.isValidation, 'isValidation', isTrue)),
+      reason: 'o servidor agora exige frequência: trocar pode, limpar não',
+    );
 
     final retuned = await rooms.update(created.id, frequencyHz: 446000000);
     expect(retuned.frequencyHz, 446000000);
+  });
+
+  test('busca pela frequência acha as duas salas do seed', () async {
+    final found = await rooms.searchByFrequency(145550000);
+
+    expect(found.length, greaterThanOrEqualTo(2));
+    expect(found.any((r) => r.name == null), isTrue);
+  });
+
+  test('entra pelo id', () async {
+    final found = await rooms.searchByFrequency(145550000);
+    final joined = await rooms.joinRoom(found.first.id);
+
+    expect(joined.id, found.first.id);
+    expect(joined.members.map((m) => m.displayName), contains('Rodrigo'));
+  });
+
+  test('cria sala sem nome', () async {
+    final created = await rooms.create(frequencyHz: 148180000);
+
+    expect(created.name, isNull);
+    expect(created.title, '148.180');
   });
 
   test('frequência fora das faixas do rádio é recusada com 422', () async {
