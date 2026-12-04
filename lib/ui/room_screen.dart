@@ -233,7 +233,7 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
   Future<void> _renameRoom() async {
     final session = _session!;
     final scope = AppScope.of(context);
-    final controller = TextEditingController(text: session.current.name);
+    final controller = TextEditingController(text: session.current.name ?? '');
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -326,7 +326,7 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('Sair de ${session.current.name}?'),
+        title: Text('Sair de ${session.current.title}?'),
         content: const Text(
           'Você para de receber as falas desta sala. O histórico deste voo '
           'continua no aparelho. Para voltar, precisa do código de convite de '
@@ -373,7 +373,7 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     if (_error != null) {
       return Scaffold(
-        appBar: AppBar(title: Text(widget.room.name)),
+        appBar: AppBar(title: Text(widget.room.title)),
         body: Center(child: Text('Não deu para abrir a sala.\n\n$_error')),
       );
     }
@@ -381,7 +381,7 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
     final session = _session;
     if (session == null) {
       return Scaffold(
-        appBar: AppBar(title: Text(widget.room.name)),
+        appBar: AppBar(title: Text(widget.room.title)),
         body: const Center(child: CircularProgressIndicator()),
       );
     }
@@ -390,7 +390,7 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(session.current.name),
+        title: Text(session.current.title),
         actions: [
           PopupMenuButton<String>(
             onSelected: (value) => switch (value) {

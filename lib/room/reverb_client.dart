@@ -185,7 +185,8 @@ class ReverbClient {
 
       case 'room.updated':
         final updated = _room?.copyWith(
-          name: data!['name'] as String,
+          name: data!['name'] as String?,
+          clearName: data['name'] == null,
           frequencyHz: data['frequency_hz'] as int?,
           clearFrequency: data['frequency_hz'] == null,
         );

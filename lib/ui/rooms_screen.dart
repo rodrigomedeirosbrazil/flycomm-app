@@ -218,7 +218,7 @@ class _RoomsScreenState extends State<RoomsScreen> {
                 itemBuilder: (context, index) {
                   final room = rooms[index];
                   return ListTile(
-                    title: Text(room.name),
+                    title: Text(room.title),
                     subtitle: Text('${room.members.length} piloto(s)'),
                     trailing: Text(room.inviteCode),
                     onTap: () => _openRoom(room),

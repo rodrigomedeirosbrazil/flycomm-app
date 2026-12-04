@@ -126,4 +126,24 @@ void main() {
     expect(received, isEmpty,
         reason: 'o socket abandonado continua entregando message.new');
   });
+
+  test('room.updated com name null não quebra e emite a sala sem nome',
+      () async {
+    await reverb.connect(room);
+
+    final updates = <Room>[];
+    reverb.roomUpdates.listen(updates.add);
+
+    opened.first.push({
+      'event': 'room.updated',
+      'channel': presenceChannelFor(room.id),
+      'data': jsonEncode({'name': null, 'frequency_hz': 148180000}),
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+
+    expect(updates, hasLength(1));
+    expect(updates.single.name, isNull);
+    expect(updates.single.frequencyHz, 148180000);
+    expect(updates.single.title, '148.180');
+  });
 }
