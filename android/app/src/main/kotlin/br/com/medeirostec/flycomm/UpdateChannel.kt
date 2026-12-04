@@ -30,8 +30,14 @@ class UpdateChannel(
     }
 
     fun dispose() {
-        channel.setMethodCallHandler(null)
+        // O engine é o compartilhado do audio_service e sobrevive à activity:
+        // se ela morrer com a tela de permissão aberta, o Dart continua vivo
+        // esperando esta resposta, e sem ela o "Atualizar" fica travado até o
+        // app ser reaberto. Responde com o estado atual da permissão.
+        val pending = pendingPermission
         pendingPermission = null
+        pending?.success(canInstall())
+        channel.setMethodCallHandler(null)
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {

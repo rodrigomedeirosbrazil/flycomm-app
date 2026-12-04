@@ -115,7 +115,14 @@ class _BootstrapState extends State<_Bootstrap> {
       final updatesDir = Directory(
         '${(await getTemporaryDirectory()).path}/updates',
       )..createSync(recursive: true);
-      final downloadDio = Dio();
+      // O receiveTimeout do dio conta o intervalo entre pedaços recebidos, não
+      // o download inteiro: 61 MB em dado móvel lento continuam baixando, e uma
+      // rede que trava sem fechar vira "O download parou" em vez de uma barra
+      // parada até o piloto desistir.
+      final downloadDio = Dio(BaseOptions(
+        connectTimeout: const Duration(seconds: 15),
+        receiveTimeout: const Duration(seconds: 30),
+      ));
       updates = UpdateController(
         fetchLatest: GithubReleases().latest,
         platform: MethodChannelUpdatePlatform(),
