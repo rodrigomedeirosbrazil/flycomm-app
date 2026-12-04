@@ -4,6 +4,7 @@ import '../room/api_client.dart';
 import '../room/frequency.dart';
 import '../room/models.dart';
 import 'app_scope.dart';
+import 'existing_rooms_dialog.dart';
 import 'frequency_field.dart';
 import 'room_screen.dart';
 import 'settings_screen.dart';
@@ -60,14 +61,6 @@ class _RoomsScreenState extends State<RoomsScreen> {
   void _snack(String text) => ScaffoldMessenger.of(context)
       .showSnackBar(SnackBar(content: Text(text)));
 
-  /// "Ana, Beto, Tiago e mais 3": até 3 nomes e o resto contado (D6).
-  String _who(Room room) {
-    final names = room.members.map((m) => m.displayName).toList();
-    final shown = names.take(3).join(', ');
-    final more = names.length - 3;
-    return more > 0 ? '$shown e mais $more' : shown;
-  }
-
   /// Entra na frequência: o sexto dígito dispara a busca, sem botão.
   Future<void> _joinFrequency() async {
     final digits = await showDialog<String>(
@@ -116,7 +109,7 @@ class _RoomsScreenState extends State<RoomsScreen> {
         context: context,
         builder: (context) => AlertDialog(
           title: Text('Entrar em ${room.title}?'),
-          content: Text(_who(room)),
+          content: Text(membersSummary(room)),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
@@ -139,7 +132,7 @@ class _RoomsScreenState extends State<RoomsScreen> {
             for (final room in found)
               ListTile(
                 title: Text(room.title),
-                subtitle: Text(_who(room)),
+                subtitle: Text(membersSummary(room)),
                 onTap: () => Navigator.pop(context, room),
               ),
           ],
@@ -149,6 +142,12 @@ class _RoomsScreenState extends State<RoomsScreen> {
 
     if (chosen == null || !mounted) return;
 
+    await _enter(chosen);
+  }
+
+  /// Entra pelo id e abre a sala. Idempotente para quem já é membro (D4).
+  Future<void> _enter(Room chosen) async {
+    final scope = AppScope.of(context);
     setState(() => _joining = true);
     try {
       final room = await scope.rooms.joinRoom(chosen.id);
@@ -166,6 +165,11 @@ class _RoomsScreenState extends State<RoomsScreen> {
   /// Cria e **abre** a sala criada. Vindo da busca vazia, a frequência já está
   /// escolhida ("Ninguém na 148.180. Criar sala?") e só o nome falta; vindo do
   /// +, o piloto digita a frequência aqui, e o campo não envia sozinho.
+  ///
+  /// Vindo do +, a frequência ainda não foi buscada, e é aqui que se busca:
+  /// se já tem sala nela, o piloto escolhe entre entrar e criar outra. Sem
+  /// isso, dois aparelhos que "criam a mesma sala" ficam em duas salas iguais
+  /// na lista, cada um falando sozinho.
   Future<void> _createRoom({int? frequencyHz, bool asked = false}) async {
     final scope = AppScope.of(context);
     final name = TextEditingController();
@@ -218,6 +222,37 @@ class _RoomsScreenState extends State<RoomsScreen> {
 
     final hz = frequencyHz ?? frequencyHzFromDigits(digits);
     if (confirmed != true || hz == null || !mounted) return;
+
+    if (!asked) {
+      final List<Room> found;
+      try {
+        found = await scope.rooms.searchByFrequency(hz);
+      } catch (error) {
+        if (!mounted) return;
+        _snack('Não deu para buscar: ${_message(error)}');
+        return;
+      }
+      if (!mounted) return;
+
+      if (found.isNotEmpty) {
+        final choice = await showExistingRoomsDialog(
+          context,
+          frequencyHz: hz,
+          rooms: found,
+        );
+        if (!mounted) return;
+
+        switch (choice) {
+          case null:
+            return;
+          case EnterRoom(:final room):
+            await _enter(room);
+            return;
+          case CreateAnother():
+            break;
+        }
+      }
+    }
 
     try {
       final room = await scope.rooms
