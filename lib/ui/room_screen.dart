@@ -433,7 +433,11 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
               ),
             ),
           if (_gestureOpen) const _GestureBar(),
-          _FlightBar(inFlight: _inFlight, onToggle: _toggleFlight),
+          _FlightBar(
+            inFlight: _inFlight,
+            onToggle: _toggleFlight,
+            gestureNeedsFlight: Platform.isIOS,
+          ),
           Padding(
             padding: const EdgeInsets.all(16),
             child: PttButton(
@@ -455,10 +459,25 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
 /// coisas, e o piloto precisa saber que está nele. Um interruptor discreto
 /// seria pior, não melhor.
 class _FlightBar extends StatelessWidget {
-  const _FlightBar({required this.inFlight, required this.onToggle});
+  const _FlightBar({
+    required this.inFlight,
+    required this.onToggle,
+    required this.gestureNeedsFlight,
+  });
 
   final bool inFlight;
   final Future<void> Function() onToggle;
+
+  /// No iPhone o toque do fone só chega ao app que está tocando som, e fora de
+  /// voo o flycomm fica calado — o toque vai para o último app de música, ou
+  /// para lugar nenhum. Em voo o silêncio em laço do [FlightSession] faz o app
+  /// contar como "tocando", e o gesto chega. Tocar silêncio também fora de voo
+  /// foi descartado em 04/12: gasta bateria e corta a música dos outros apps
+  /// assim que a sala abre. Fica o aviso.
+  ///
+  /// Só iOS porque foi lá que se mediu. O Android tem regra parecida (o botão
+  /// vai para a última sessão de mídia que tocou), mas não foi testado.
+  final bool gestureNeedsFlight;
 
   @override
   Widget build(BuildContext context) {
@@ -493,7 +512,10 @@ class _FlightBar extends StatelessWidget {
                     Text(
                       inFlight
                           ? 'A tela fica acesa, e você ouve mesmo se apagar'
-                          : 'Com a tela apagada, você para de receber',
+                          : gestureNeedsFlight
+                              ? 'Com a tela apagada, você para de receber. '
+                                  'O gesto do fone só funciona em voo'
+                              : 'Com a tela apagada, você para de receber',
                       style: TextStyle(
                         fontSize: 12,
                         color: inFlight
