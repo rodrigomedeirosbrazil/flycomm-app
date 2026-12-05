@@ -313,8 +313,14 @@ class PttRecorder {
       burstId: _burstId!,
       index: _index++,
       durationMs: durationMs,
-      // O carimbo do cliente, só para o histórico — a autoridade de frescor é
-      // o created_at que o servidor emite.
+      // "Quando isto foi dito", no relógio do servidor já corrigido: é a idade
+      // da fala, e a única coisa que decide se ela toca (§2.1 da spec da
+      // Fase 2). Não é só para o histórico, e o `created_at` não decide
+      // frescor — com entrega atrasada ele mede a chegada, não a fala.
+      //
+      // Carimbado no **fechamento** do segmento, então a fala parece até
+      // `segment_max_ms` mais nova do que o seu começo. A spec não diz qual
+      // ponta do segmento vale; mudar isso é decisão de contrato, no `flycomm`.
       capturedAt: _serverNow(),
       audioBytes: builder.takeBytes(),
       format: AudioFormat.aac,
