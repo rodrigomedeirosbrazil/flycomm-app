@@ -217,15 +217,21 @@ class _RoomScreenState extends State<RoomScreen> with WidgetsBindingObserver {
     // Entrar em voo é a ação de que o piloto mais depende e a que ele menos
     // consegue conferir: ele liga, guarda o celular, e só descobre horas
     // depois. Falhar em silêncio aqui é o pior caso do app.
+    //
+    // O sentido é lido antes: depois da falha, `isInFlight` já não diz qual
+    // das duas foi tentada, e "não deu para entrar" ao desligar manda o piloto
+    // procurar o problema no lugar errado.
+    final leaving = flight.isInFlight;
     try {
-      if (flight.isInFlight) {
+      if (leaving) {
         await flight.leave();
       } else {
         await flight.enter();
       }
     } catch (error) {
       if (!mounted) return;
-      setState(() => _lastProblem = 'Não deu para entrar em voo: $error');
+      final action = leaving ? 'sair do voo' : 'entrar em voo';
+      setState(() => _lastProblem = 'Não deu para $action: $error');
     }
   }
 

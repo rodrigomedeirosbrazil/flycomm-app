@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:audio_session/audio_session.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:just_audio/just_audio.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
@@ -223,10 +224,32 @@ class FlightSession {
     await _onInterrupted();
     await _keepAlive?.stop();
     await _holdTheScreen(false);
-    await _session?.setActive(false);
+    await _deactivate();
 
     _inFlight = false;
     _changes.add(false);
+  }
+
+  /// Devolve a sessão ao sistema sem deixar a recusa dele virar falha.
+  ///
+  /// O iOS responde `setActive(false)` com erro de "ocupado"
+  /// (`AVAudioSessionErrorCodeIsBusy`, 560030580) quando ainda há algum objeto
+  /// de áudio rodando — e desativa a sessão **mesmo assim**: o erro só avisa
+  /// que esses objetos foram parados à força. Era o que aparecia ao desligar o
+  /// EM VOO: a exceção saía de [leave] antes de `_inFlight` virar falso, a tela
+  /// dizia "não deu para entrar em voo" e a barra seguia marcando voo com o
+  /// silêncio já desligado e a tela já liberada para apagar — o piloto achando
+  /// que ouve, e o iOS prestes a suspender o app.
+  ///
+  /// Desativar aqui é economia de bateria, não parte do contrato de sair de
+  /// voo. Quem garante a saída é o silêncio parado e a tela solta, que já
+  /// aconteceram quando isto roda.
+  Future<void> _deactivate() async {
+    try {
+      await _session?.setActive(false);
+    } catch (error) {
+      debugPrint('[flycomm] setActive(false) recusado, seguindo: $error');
+    }
   }
 
   Future<void> dispose() async {
@@ -239,7 +262,7 @@ class FlightSession {
     // Sair da sala tira o voo junto, e a tela volta a apagar sozinha. Sem
     // isto, o pedido sobreviveria à sala que o fez.
     await _holdTheScreen(false);
-    await _session?.setActive(false);
+    await _deactivate();
     await _changes.close();
   }
 }
